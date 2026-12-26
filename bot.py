@@ -1,5 +1,5 @@
 """
- ✨ ꜱᴍꜱ ʙᴏᴍʙᴇʀ ᴠ7.0 — ɴᴇᴏɴ ᴇᴅɪᴛɪᴏɴ ✨
+ ✨ ꜱᴍꜱ ʙᴏᴍʙᴇʀ ᴠ7.2 — ɴᴇᴏɴ ᴇᴅɪᴛɪᴏɴ ✨
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 • ᴀᴜᴛᴏ-ᴅɪꜱᴄᴏᴠᴇʀ ᴀʟʟ ᴏɴʟɪɴᴇ ᴅᴇᴠɪᴄᴇꜱ ꜰʀᴏᴍ ᴀʟʟ ꜰɪʀᴇʙᴀꜱᴇꜱ
 • ᴛʀᴜᴇ ᴘᴀʀᴀʟʟᴇʟ ʙᴀᴛᴄʜ ꜱᴇɴᴅɪɴɢ (ꜱᴇᴍᴀᴘʜᴏʀᴇ ɢᴜᴀʀᴅᴇᴅ)
@@ -7,6 +7,8 @@
 • ᴇxᴀᴄᴛ ꜱᴍꜱ ᴄᴏᴜɴᴛ ᴅᴇʟɪᴠᴇʀʏ + ʀᴇᴀʟ-ᴛɪᴍᴇ ᴛᴇʟᴇᴍᴇᴛʀʏ
 • ᴀɴɪᴍᴀᴛᴇᴅ ᴘʀᴇᴍɪᴜᴍ ᴇᴍᴏᴊɪ ᴇᴠᴇʀʏᴡʜᴇʀᴇ
 • ʀᴇᴀʟ ʙᴜᴛᴛᴏɴ ᴄᴏʟᴏᴜʀꜱ (ʙᴏᴛ ᴀᴘɪ 9.4 `style`) + ᴇᴍᴏᴊɪ ʙᴜᴛᴛᴏɴ ɪᴄᴏɴꜱ
+• ᴜᴘ ᴛᴏ 20 ꜰᴏʀᴄᴇ-ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟꜱ, ᴍᴜʟᴛɪ-ʟɪɴᴇ ᴘᴀꜱᴛᴇ
+• ʙᴜʟᴋ ɴᴏᴅᴇ ɪᴍᴘᴏʀᴛ ꜰʀᴏᴍ .ᴛxᴛ (ᴏɴᴇ ɴᴏᴅᴇ ᴘᴇʀ ʟɪɴᴇ)
 • ꜱᴇʟꜰ-ʜᴇᴀʟɪɴɢ ᴇᴍᴏᴊɪ ꜰᴀʟʟʙᴀᴄᴋ (ɴᴏ ᴍᴏʀᴇ DOCUMENT_INVALID)
 
 REQUIRES  aiogram >= 3.30  ·  Bot API 9.4+
@@ -16,6 +18,7 @@ REQUIRES  aiogram >= 3.30  ·  Bot API 9.4+
 
 import asyncio
 import html
+import io
 import json
 import logging
 import os
@@ -51,11 +54,13 @@ log = logging.getLogger("SMSBomber")
 BOT_TOKEN = "9283457995:AAFIrJXTy_YO3vA9yQ7jDsmxVYm5avozEUc"
 OWNER_ID = 6271039736
 DATA_FILE = "bomber_data.json"
-VERSION = "v7.0"
+VERSION = "v7.2"
 MAX_CONCURRENT = 500
 SEND_BATCH = 50
 MAX_COUNT = 10000
-MAX_FJ = 2
+MAX_FJ = 20              # force-join channel ceiling
+MAX_NODES = 500          # hard ceiling on registered nodes
+MAX_UPLOAD_BYTES = 512 * 1024   # .txt import size cap
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 # ════════════════════════════════════════════════════════════
@@ -328,6 +333,7 @@ async def send_fj_ui(event, channels: list) -> None:
 class Form(StatesGroup):
     fb_url = State()
     fb_api = State()
+    fb_file = State()
     bomb_number = State()
     bomb_message = State()
     bomb_count = State()
@@ -382,6 +388,43 @@ def is_admin(uid: int, data: dict) -> bool:
 
 def is_banned(uid: int, data: dict) -> bool:
     return uid in data.get("banned", [])
+
+
+# ════════════════════════════════════════════════════════════
+# NODE LINE PARSER
+#   Accepts  url  ·  url|api_key  ·  url,api_key  ·  url<TAB>key
+#   '#' and '//' start a comment line.
+# ════════════════════════════════════════════════════════════
+_NODE_SEPS = ("|", "\t", ";", ",")
+
+
+def parse_node_line(raw: str) -> Optional[dict]:
+    line = raw.strip()
+    if not line or line.startswith("#") or line.startswith("//"):
+        return None
+    url, key = line, ""
+    for sep in _NODE_SEPS:
+        if sep in line:
+            url, _, key = line.partition(sep)
+            break
+    url = url.strip().rstrip("/")
+    key = key.strip()
+    if key.lower() in ("", "skip", "-", "none", "null"):
+        key = ""
+    if not url.startswith("https://") or len(url) < 12:
+        return None
+    return {"url": url, "api_key": key}
+
+
+def new_node_id(taken: set) -> str:
+    """Monotonic-ish id that can't collide inside one import batch."""
+    base = int(time.time() * 1000)
+    candidate = str(base)
+    while candidate in taken:
+        base += 1
+        candidate = str(base)
+    taken.add(candidate)
+    return candidate
 
 
 # ════════════════════════════════════════════════════════════
@@ -731,7 +774,8 @@ def main_menu(uid: int, data: dict) -> InlineKeyboardMarkup:
 def admin_menu(data: dict) -> InlineKeyboardMarkup:
     return kb([
         [b("ᴀᴅᴅ ɴᴏᴅᴇ", "admin:fb_add", S, "plus"),
-         b("ɴᴏᴅᴇ ʟɪꜱᴛ", "admin:fb_list", P, "logs")],
+         b("ɪᴍᴘᴏʀᴛ ᴛxᴛ", "admin:fb_import", S, "download")],
+        [b("ɴᴏᴅᴇ ʟɪꜱᴛ", "admin:fb_list", P, "logs")],
         [b("ꜱᴄʜᴇᴅᴜʟᴇ", "admin:schedule", P, "cal"),
          b("ᴊᴏʙ ʟɪꜱᴛ", "admin:schedule_list", P, "hourglass")],
         [b(f"ꜰᴏʀᴄᴇ ᴊᴏɪɴ ({len(data.get('force_join', []))}/{MAX_FJ})", "admin:fj", P, "lock")],
@@ -1014,10 +1058,14 @@ async def cb_admin_fj(cq: types.CallbackQuery) -> None:
     body = f"{sc('ᴄʜᴀɴɴᴇʟꜱ')}: <b>{len(channels)}/{MAX_FJ}</b>\n\n"
     rows = []
     for i, ch in enumerate(channels):
-        body += f"{pe('link')} <code>{esc(ch)}</code>\n"
-        rows.append([b(f"ᴅᴇʟᴇᴛᴇ #{i + 1}", f"admin:fj_del:{i}", D, "trash")])
+        body += f"{pe('link')} {i + 1}. <code>{esc(ch)}</code>\n"
+    buttons = [b(f"ᴅᴇʟ {i + 1}", f"admin:fj_del:{i}", D, "trash")
+               for i in range(len(channels))]
+    rows.extend(chunked(buttons, 4))
     if len(channels) < MAX_FJ:
         rows.append([b("ᴀᴅᴅ ᴄʜᴀɴɴᴇʟ", "admin:fj_add", S, "plus")])
+    if channels:
+        rows.append([b("ᴄʟᴇᴀʀ ᴀʟʟ", "admin:fj_clear", D, "cross")])
     rows.append([b("ʙᴀᴄᴋ", "admin:panel", P, "back")])
     await cq.message.edit_text(styled_box("ꜰᴏʀᴄᴇ ᴊᴏɪɴ", body, "lock"),
                                reply_markup=kb(rows), parse_mode=ParseMode.HTML)
@@ -1028,33 +1076,66 @@ async def cb_admin_fj_add(cq: types.CallbackQuery, state: FSMContext) -> None:
     await state.set_state(Form.fj_channel)
     await cq.message.edit_text(
         styled_box("ᴀᴅᴅ ᴄʜᴀɴɴᴇʟ", (
-            f"{sc('ꜱᴇɴᴅ @ᴜꜱᴇʀɴᴀᴍᴇ ᴏʀ ɪɴᴠɪᴛᴇ ʟɪɴᴋ')}\n\n"
-            f"<code>@yourchannel</code>\n\n"
-            f"<i>{sc('ʙᴏᴛ ᴍᴜꜱᴛ ʙᴇ ᴀᴅᴍɪɴ ᴛʜᴇʀᴇ')}</i>"), "lock"),
+            f"{sc('ꜱᴇɴᴅ @ᴜꜱᴇʀɴᴀᴍᴇ ᴏʀ ɪɴᴠɪᴛᴇ ʟɪɴᴋ')}\n"
+            f"{sc('ᴏɴᴇ ᴘᴇʀ ʟɪɴᴇ — ᴍᴜʟᴛɪᴘʟᴇ ᴀʟʟᴏᴡᴇᴅ')}\n\n"
+            f"<code>@channel1</code>\n<code>@channel2</code>\n\n"
+            f"{pe('info')} {sc('ᴄᴀᴘ')}: <b>{MAX_FJ}</b> · "
+            f"<i>{sc('ʙᴏᴛ ᴍᴜꜱᴛ ʙᴇ ᴀᴅᴍɪɴ ɪɴ ᴇᴀᴄʜ')}</i>"), "lock"),
         reply_markup=back("admin:fj"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.fj_channel)
 async def fj_add(msg: types.Message, state: FSMContext) -> None:
-    ch = msg.text.strip()
-    if not (ch.startswith("@") or ch.startswith("https://")):
-        return await msg.answer(f"{pe('cross')} {sc('ᴜꜱᴇ @ᴜꜱᴇʀɴᴀᴍᴇ ᴏʀ ᴀɴ ɪɴᴠɪᴛᴇ ʟɪɴᴋ.')}",
+    raw = (msg.text or "").strip()
+    if not raw:
+        return await msg.answer(f"{pe('cross')} {sc('ꜱᴇɴᴅ @ᴜꜱᴇʀɴᴀᴍᴇ ᴏʀ ᴀɴ ɪɴᴠɪᴛᴇ ʟɪɴᴋ.')}",
                                 parse_mode=ParseMode.HTML)
-    try:
-        chat = await msg.bot.get_chat(ch)
-        ch = f"@{chat.username}" if chat.username else ch
-    except Exception as exc:
-        return await msg.answer(f"{pe('cross')} {sc('ᴄᴀɴ’ᴛ ʀᴇᴀᴄʜ ᴄʜᴀɴɴᴇʟ')}: {esc(exc)}",
-                                parse_mode=ParseMode.HTML)
+
     data = load()
-    if len(data.get("force_join", [])) >= MAX_FJ:
-        await state.clear()
-        return await msg.answer(f"{pe('cross')} {sc('ᴄʜᴀɴɴᴇʟ ʟɪᴍɪᴛ ʀᴇᴀᴄʜᴇᴅ.')}",
-                                parse_mode=ParseMode.HTML)
-    data["force_join"].append(ch)
-    save(data)
+    existing = set(data.get("force_join", []))
+    added, dupes, bad = [], [], []
+
+    for line in raw.splitlines():
+        ch = line.strip()
+        if not ch:
+            continue
+        if not (ch.startswith("@") or ch.startswith("https://")):
+            bad.append(ch)
+            continue
+        if len(data["force_join"]) >= MAX_FJ:
+            bad.append(f"{ch} · ᴄᴀᴘ ʀᴇᴀᴄʜᴇᴅ")
+            continue
+        try:
+            chat = await msg.bot.get_chat(ch)
+            resolved = f"@{chat.username}" if chat.username else ch
+        except Exception:
+            bad.append(ch)
+            continue
+        if resolved in existing:
+            dupes.append(resolved)
+            continue
+        data["force_join"].append(resolved)
+        existing.add(resolved)
+        added.append(resolved)
+
+    if added:
+        save(data)
     await state.clear()
-    await msg.answer(f"{pe('check')} <code>{esc(ch)}</code> {sc('ᴀᴅᴅᴇᴅ.')}",
+
+    body = ""
+    if added:
+        body += f"{pe('check')} {sc('ᴀᴅᴅᴇᴅ')}: <b>{len(added)}</b>\n"
+        body += "".join(f"• <code>{esc(c)}</code>\n" for c in added[:15])
+    if dupes:
+        body += f"\n{pe('info')} {sc('ᴅᴜᴘʟɪᴄᴀᴛᴇꜱ')}: <b>{len(dupes)}</b>\n"
+    if bad:
+        body += f"\n{pe('cross')} {sc('ꜱᴋɪᴘᴘᴇᴅ')}: <b>{len(bad)}</b>\n"
+        body += "".join(f"• <code>{esc(c)}</code>\n" for c in bad[:10])
+    if not body:
+        body = f"{pe('info')} {sc('ɴᴏᴛʜɪɴɢ ᴛᴏ ᴀᴅᴅ.')}\n"
+
+    body += f"\n{sc('ᴛᴏᴛᴀʟ')}: <b>{len(data['force_join'])}/{MAX_FJ}</b>"
+    await msg.answer(styled_box("ᴄʜᴀɴɴᴇʟꜱ", body, "lock"),
                      reply_markup=admin_menu(data), parse_mode=ParseMode.HTML)
 
 
@@ -1066,6 +1147,15 @@ async def fj_del(cq: types.CallbackQuery) -> None:
         data["force_join"].pop(idx)
         save(data)
     await cq.answer("🗑 ʀᴇᴍᴏᴠᴇᴅ")
+    await cb_admin_fj(cq)
+
+
+@R.callback_query(F.data == "admin:fj_clear")
+async def fj_clear(cq: types.CallbackQuery) -> None:
+    data = load()
+    data["force_join"] = []
+    save(data)
+    await cq.answer("🗑 ᴀʟʟ ᴄʜᴀɴɴᴇʟꜱ ᴄʟᴇᴀʀᴇᴅ")
     await cb_admin_fj(cq)
 
 
@@ -1102,12 +1192,104 @@ async def fb_api(msg: types.Message, state: FSMContext) -> None:
     key = "" if key.lower() == "skip" else key
     data = await state.get_data()
     store = load()
-    store["firebases"].append({"id": str(int(time.time() * 1000)),
+    store["firebases"].append({"id": new_node_id({f["id"] for f in store["firebases"]}),
                                "url": data["fb_url"], "api_key": key})
     save(store)
     await state.clear()
     await msg.answer(f"{pe('check')} {sc('ɴᴏᴅᴇ ʀᴇɢɪꜱᴛᴇʀᴇᴅ.')}",
                      reply_markup=admin_menu(store), parse_mode=ParseMode.HTML)
+
+
+# ── Bulk node import ───────────────────────────────────────
+@R.callback_query(F.data == "admin:fb_import")
+async def cb_fb_import(cq: types.CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(cq.from_user.id, load()):
+        return await cq.answer("🚫 ᴀᴅᴍɪɴꜱ ᴏɴʟʏ.", show_alert=True)
+    await state.set_state(Form.fb_file)
+    await cq.message.edit_text(
+        styled_box("ɪᴍᴘᴏʀᴛ ɴᴏᴅᴇꜱ", (
+            f"{sc('ᴜᴘʟᴏᴀᴅ ᴀ .ᴛxᴛ ꜰɪʟᴇ ᴏʀ ᴘᴀꜱᴛᴇ ʟɪɴᴇꜱ')}\n"
+            f"{sc('ᴏɴᴇ ɴᴏᴅᴇ ᴘᴇʀ ʟɪɴᴇ')}\n\n"
+            f"<code>https://a.firebaseio.com</code>\n"
+            f"<code>https://b.firebaseio.com|API_KEY</code>\n\n"
+            f"{pe('info')} {sc('ᴋᴇʏ ɪꜱ ᴏᴘᴛɪᴏɴᴀʟ · ᴅᴜᴘʟɪᴄᴀᴛᴇꜱ ꜱᴋɪᴘᴘᴇᴅ')}\n"
+            f"{pe('info')} {sc('ᴄᴀᴘ')}: <b>{MAX_NODES}</b> {sc('ɴᴏᴅᴇꜱ')} · "
+            f"<b>{MAX_UPLOAD_BYTES // 1024}KB</b>\n\n"
+            f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "download"),
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
+
+
+async def _import_nodes(msg: types.Message, state: FSMContext, lines: List[str]) -> None:
+    store = load()
+    existing = {fb["url"] for fb in store.get("firebases", [])}
+    taken_ids = {fb["id"] for fb in store.get("firebases", [])}
+    added = dupes = invalid = 0
+
+    for line in lines:
+        if len(store["firebases"]) >= MAX_NODES:
+            break
+        node = parse_node_line(line)
+        if not node:
+            if line.strip():
+                invalid += 1
+            continue
+        if node["url"] in existing:
+            dupes += 1
+            continue
+        store["firebases"].append({
+            "id": new_node_id(taken_ids),
+            "url": node["url"],
+            "api_key": node["api_key"],
+        })
+        existing.add(node["url"])
+        added += 1
+
+    if added:
+        save(store)
+    await state.clear()
+
+    body = (
+        f"{pe('check')} {sc('ɪᴍᴘᴏʀᴛᴇᴅ')}: <b>{added}</b>\n"
+        f"{pe('info')} {sc('ᴅᴜᴘʟɪᴄᴀᴛᴇꜱ')}: <b>{dupes}</b>\n"
+        f"{pe('cross')} {sc('ɪɴᴠᴀʟɪᴅ')}: <b>{invalid}</b>\n\n"
+        f"{sc('ᴛᴏᴛᴀʟ ɴᴏᴅᴇꜱ')}: <b>{len(store['firebases'])}/{MAX_NODES}</b>")
+    await msg.answer(styled_box("ɪᴍᴘᴏʀᴛ ᴅᴏɴᴇ", body,
+                                "check" if added else "warn"),
+                     reply_markup=admin_menu(store), parse_mode=ParseMode.HTML)
+
+
+@R.message(Form.fb_file, F.document)
+async def fb_import_doc(msg: types.Message, state: FSMContext) -> None:
+    doc = msg.document
+    name = (doc.file_name or "").lower()
+    if doc.file_size and doc.file_size > MAX_UPLOAD_BYTES:
+        return await msg.answer(
+            f"{pe('cross')} {sc('ꜰɪʟᴇ ᴛᴏᴏ ʙɪɢ')} — "
+            f"{sc('ᴍᴀx')} <b>{MAX_UPLOAD_BYTES // 1024}KB</b>.", parse_mode=ParseMode.HTML)
+    if name and not name.endswith((".txt", ".text", ".csv", ".list")):
+        return await msg.answer(
+            f"{pe('cross')} {sc('ᴜɴꜱᴜᴘᴘᴏʀᴛᴇᴅ ᴛʏᴘᴇ. ꜱᴇɴᴅ ᴀ .ᴛxᴛ ꜰɪʟᴇ.')}",
+            parse_mode=ParseMode.HTML)
+
+    buf = io.BytesIO()
+    try:
+        await msg.bot.download(doc, destination=buf)
+        text = buf.getvalue().decode("utf-8", "ignore")
+    except Exception as exc:
+        log.error("import download failed: %s", exc)
+        return await msg.answer(f"{pe('cross')} {sc('ᴅᴏᴡɴʟᴏᴀᴅ ꜰᴀɪʟᴇᴅ.')}",
+                                parse_mode=ParseMode.HTML)
+
+    lines = text.splitlines()
+    if not lines:
+        return await msg.answer(f"{pe('cross')} {sc('ꜰɪʟᴇ ɪꜱ ᴇᴍᴘᴛʏ.')}",
+                                parse_mode=ParseMode.HTML)
+    await _import_nodes(msg, state, lines)
+
+
+@R.message(Form.fb_file, F.text)
+async def fb_import_text(msg: types.Message, state: FSMContext) -> None:
+    await _import_nodes(msg, state, msg.text.splitlines())
 
 
 @R.callback_query(F.data == "admin:fb_list")
@@ -1120,9 +1302,9 @@ async def cb_fb_list(cq: types.CallbackQuery) -> None:
         f"{pe('fire')} {sc('ɴᴏᴅᴇ')} #{i + 1} · {pe('key')} "
         f"{pe('check') if fb.get('api_key') else pe('cross')}"
         for i, fb in enumerate(fbs))
-    buttons = [b(f"ᴅᴇʟᴇᴛᴇ #{i + 1}", f"admin:fb_del:{fb['id']}", D, "trash")
+    buttons = [b(f"ᴅᴇʟ {i + 1}", f"admin:fb_del:{fb['id']}", D, "trash")
                for i, fb in enumerate(fbs)]
-    rows = chunked(buttons)
+    rows = chunked(buttons, 5)
     rows.append([b("ʙᴀᴄᴋ", "admin:panel", P, "back")])
     await cq.message.edit_text(styled_box("ɴᴏᴅᴇ ʀᴇɢɪꜱᴛʀʏ", body, "fire"),
                                reply_markup=kb(rows), parse_mode=ParseMode.HTML)
