@@ -1,5 +1,5 @@
 """
- ✨ ꜱᴍꜱ ʙᴏᴍʙᴇʀ ᴠ6.1 — ɴᴇᴏɴ ᴇᴅɪᴛɪᴏɴ ✨
+ ✨ ꜱᴍꜱ ʙᴏᴍʙᴇʀ ᴠ6.2 — ɴᴇᴏɴ ᴇᴅɪᴛɪᴏɴ ✨
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 • ᴀᴜᴛᴏ-ᴅɪꜱᴄᴏᴠᴇʀ ᴀʟʟ ᴏɴʟɪɴᴇ ᴅᴇᴠɪᴄᴇꜱ ꜰʀᴏᴍ ᴀʟʟ ꜰɪʀᴇʙᴀꜱᴇꜱ
 • ᴛʀᴜᴇ ᴘᴀʀᴀʟʟᴇʟ ʙᴀᴛᴄʜ ꜱᴇɴᴅɪɴɢ (ꜱᴇᴍᴀᴘʜᴏʀᴇ ɢᴜᴀʀᴅᴇᴅ)
@@ -47,12 +47,24 @@ log = logging.getLogger("SMSBomber")
 BOT_TOKEN = "9283457995:AAFIrJXTy_YO3vA9yQ7jDsmxVYm5avozEUc"
 OWNER_ID = 6271039736
 DATA_FILE = "bomber_data.json"
-VERSION = "v6.1"
+VERSION = "v6.2"
 MAX_CONCURRENT = 500
 SEND_BATCH = 50
 MAX_COUNT = 10000
 MAX_FJ = 2
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
+# ════════════════════════════════════════════════════════════
+# BUTTON COLOURS — unicode squares, kept short on purpose
+# ════════════════════════════════════════════════════════════
+C_GO    = "🟢"
+C_NO    = "🟥"
+C_ADMIN = "🟪"
+C_INFO  = "🟦"
+C_WARN  = "🟨"
+C_NEUT  = "🟫"
+C_LINK  = "🟦"
+C_DEL   = "🗑"
 
 # ════════════════════════════════════════════════════════════
 # SMALL CAPS
@@ -80,6 +92,11 @@ def esc(value) -> str:
     return html.escape(str(value), quote=False)
 
 
+def lbl(color: str, text: str) -> str:
+    """Coloured, small-capped button label."""
+    return f"{color} {sc(text)}"
+
+
 # ════════════════════════════════════════════════════════════
 # ANIMATED (PREMIUM) EMOJI — VERIFIED IDs ONLY
 #   None = no verified document, renders as plain unicode.
@@ -90,24 +107,54 @@ def esc(value) -> str:
 USE_PREMIUM_EMOJI = True
 
 EMOJI = {
-    "check":     ("✅", "5005905123608626222"),
-    "cross":     ("❌", "5006238181142562001"),
-    "gear":      ("⚙", "5006124257135035716"),
-    "clock":     ("⏱", "5005955039718540263"),
-    "sparkle":   ("✨", "5005768492109006022"),
-    "rocket":    ("🚀", "5006235329284277576"),
-    "wave":      ("👋", "5003593572209918908"),
-    "satellite": ("📡", "5006237189005116582"),
-    "party":     ("🎉", "5006237051566163366"),
-    "globe":     ("🌎", "5005961374795301733"),
-    "fire":      ("🔥", None),
-    "bolt":      ("⚡", None),
-    "phone":     ("📞", None),
-    "chart":     ("📊", None),
-    "shield":    ("🛡", None),
-    "stop":      ("⏹", None),
-    "bomb":      ("💣", None),
-    "lock":      ("🔒", None),
+    "comet":     ("☄️", "5224607267797606837"),
+    "shield":    ("🛡", "5251203410396458957"),
+    "cat":       ("🐈", "6284833697300488129"),
+    "kiss":      ("😽", "6204032821158223301"),
+    "rocket":    ("🚀", "5361930420361378687"),
+    "download":  ("📥", "5386367538735104399"),
+    "profile":   ("👤", "5879770735999717115"),
+    "gift":      ("🎁", "5361649430715972984"),
+    "card":      ("💳", "5927169041595634481"),
+    "help":      ("❓", "5436113877181941026"),
+    "chart":     ("📊", "5231200819986047254"),
+    "users":     ("👥", "5942877472163892475"),
+    "logs":      ("📜", "5877597667231534929"),
+    "mega":      ("📢", "5291895124559671372"),
+    "save":      ("💾", "5300960529211231605"),
+    "link":      ("🔗", "5271604874419647061"),
+    "gear":      ("⚙️", "5301153991718112914"),
+    "trophy":    ("🏆", "5345892905103932200"),
+    "plus":      ("➕", "5397916757333654639"),
+    "ban":       ("🚫", "5260293700088511294"),
+    "mail":      ("✉️", "5253742260054409879"),
+    "refresh":   ("♻️", "5375338737028841420"),
+    "check":     ("✅", "5206607081334906820"),
+    "cross":     ("❌", "5210952531676504517"),
+    "warn":      ("⚠️", "5447644880824181073"),
+    "star":      ("⭐", "5438496463044752972"),
+    "fire":      ("🔥", "5424972470023104089"),
+    "robot":     ("🤖", "5465277190453085073"),
+    "key":       ("🔑", "6005570495603282482"),
+    "id":        ("🆔", "5298506092840522637"),
+    "cal":       ("📅", "5413879192267805083"),
+    "lock":      ("🔐", "5296369303661067030"),
+    "clock":     ("🕐", "5330157467781312171"),
+    "hourglass": ("⏳", "5429455831764584284"),
+    "sand":      ("⌛", "5215654533023180016"),
+    "sparkle":   ("✨", "5217818964612108191"),
+    "doc":       ("📄", "5409348534346483057"),
+    "file":      ("📎", "5300983593185611753"),
+    "coin":      ("💰", "5226506442206384501"),
+    "crown":     ("👑", "5348306023889254367"),
+    "bell":      ("🔔", "5458603043203327669"),
+    "trash":     ("🗑", "5879896690210639947"),
+    "back":      ("↩️", "5875082500023258804"),
+    "info":      ("ℹ️", "5323442290708985472"),
+    "bolt":      ("⚡", "5220195537520711716"),
+    "party":     ("🎉", "5201730588351945766"),
+    "search":    ("🔎", "5874960879434338403"),
+    "photo":     ("🖼", "5258011929993026890"),
 }
 
 _TG_EMOJI_RE = re.compile(r'<tg-emoji[^>]*>(.*?)</tg-emoji>', re.S)
@@ -161,7 +208,7 @@ def styled_box(title: str, body: str, icon: str = "sparkle") -> str:
     return (
         "╭─━━━━━━━━━━━━━━━━━━━━━━━─╮\n"
         f"┃ {pe(icon)} <b>{sc(title)}</b>\n"
-        "┣─━━━━━━━━━━━━━━━━━━━━━━━─┤\n"
+        "┣─━━━━━━━━━━━━━━━━━━━━━━━┤\n"
         f"{body}\n"
         "╰─━━━━━━━━━━━━━━━━━━━━━━━─╯"
     )
@@ -213,9 +260,9 @@ async def send_fj_ui(event, channels: list) -> None:
     for i, ch in enumerate(channels):
         body += f"🔗 <code>{esc(ch)}</code>\n"
         rows.append([types.InlineKeyboardButton(
-            text=f"🟦 {sc(f'ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟ {i + 1}')}", url=channel_url(ch))])
+            text=lbl(C_LINK, f"ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟ {i + 1}"), url=channel_url(ch))])
     rows.append([types.InlineKeyboardButton(
-        text=f"🟩 {sc('ᴠᴇʀɪꜰʏ ᴍᴇᴍʙᴇʀꜱʜɪᴘ')}", callback_data="fj:verify")])
+        text=lbl(C_GO, "ᴠᴇʀɪꜰʏ ᴍᴇᴍʙᴇʀꜱʜɪᴘ"), callback_data="fj:verify")])
     text = styled_box("ᴍᴀɴᴅᴀᴛᴏʀʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ", body, "lock")
     markup = types.InlineKeyboardMarkup(inline_keyboard=rows)
     if isinstance(event, types.Message):
@@ -308,8 +355,13 @@ def kb(rows: list) -> types.InlineKeyboardMarkup:
     return types.InlineKeyboardMarkup(inline_keyboard=keyboard)
 
 
+def chunked(items: list, size: int = 2) -> list:
+    """Split a flat button list into rows of `size`."""
+    return [items[i:i + size] for i in range(0, len(items), size)]
+
+
 def back(cb: str = "home") -> types.InlineKeyboardMarkup:
-    return kb([[("🔙 " + sc("ʙᴀᴄᴋ"), cb)]])
+    return kb([[lbl(C_NEUT, "ʙᴀᴄᴋ"), cb]])
 
 
 def cancel_kb(cb: str = "home") -> types.InlineKeyboardMarkup:
@@ -462,7 +514,7 @@ async def bomber_worker(bot: Bot, user_id: int, number: str, message: str, count
             f"📱 {sc('ᴅᴇᴠɪᴄᴇꜱ')}: <b>{total_dev}</b>\n"
             f"🎯 {sc('ᴄᴏᴜɴᴛ')}: <b>{count}</b>\n"
             f"📞 {sc('ᴛᴀʀɢᴇᴛ')}: <code>{esc(number)}</code>\n\n"
-            f"<i>{sc('ꜰɪʀɪɴɢ...')}</i>"), "bomb"),
+            f"<i>{sc('ꜰɪʀɪɴɢ...')}</i>"), "comet"),
         parse_mode=ParseMode.HTML)
 
     sent = failed = 0
@@ -528,7 +580,7 @@ async def bomber_worker(bot: Bot, user_id: int, number: str, message: str, count
 
     try:
         if stopped:
-            await bot.send_message(user_id, styled_box("ꜱᴛᴏᴘᴘᴇᴅ", report, "stop"),
+            await bot.send_message(user_id, styled_box("ꜱᴛᴏᴘᴘᴇᴅ", report, "ban"),
                                    parse_mode=ParseMode.HTML)
         else:
             await bot.send_message(user_id, styled_box("ᴍɪꜱꜱɪᴏɴ ᴄᴏᴍᴘʟᴇᴛᴇ", report, "party"),
@@ -651,26 +703,26 @@ def home_text(data: dict) -> str:
 def main_menu(uid: int, data: dict) -> types.InlineKeyboardMarkup:
     rows = []
     if is_admin(uid, data):
-        rows.append([("🟪 " + sc("ᴀᴅᴍɪɴ ᴄᴏɴꜱᴏʟᴇ"), "admin:panel")])
-    rows.append([("🟢 " + sc("ꜱᴛᴀʀᴛ ʙᴏᴍʙɪɴɢ"), "bomb:start")])
-    rows.append([("🟦 " + sc("ᴍʏ ꜱᴛᴀᴛꜱ"), "stats:show"),
-                 ("🟨 " + sc("ʟɪᴠᴇ ɴᴏᴅᴇꜱ"), "status:show")])
-    rows.append([("🟫 " + sc("ʜᴇʟᴘ"), "help:show")])
+        rows.append([(lbl(C_ADMIN, "ᴀᴅᴍɪɴ ᴄᴏɴꜱᴏʟᴇ"), "admin:panel")])
+    rows.append([(lbl(C_GO, "ꜱᴛᴀʀᴛ ʙᴏᴍʙɪɴɢ"), "bomb:start")])
+    rows.append([(lbl(C_INFO, "ᴍʏ ꜱᴛᴀᴛꜱ"), "stats:show"),
+                 (lbl(C_WARN, "ʟɪᴠᴇ ɴᴏᴅᴇꜱ"), "status:show")])
+    rows.append([(lbl(C_NEUT, "ʜᴇʟᴘ"), "help:show")])
     return kb(rows)
 
 
 def admin_menu(data: dict) -> types.InlineKeyboardMarkup:
     return kb([
-        [("🟥 " + sc("ᴀᴅᴅ ɴᴏᴅᴇ"), "admin:fb_add"),
+        [("🟩 " + sc("ᴀᴅᴅ ɴᴏᴅᴇ"), "admin:fb_add"),
          ("🟧 " + sc("ɴᴏᴅᴇ ʟɪꜱᴛ"), "admin:fb_list")],
-        [("🟪 " + sc("ꜱᴄʜᴇᴅᴜʟᴇ"), "admin:schedule"),
-         ("🟪 " + sc("ᴊᴏʙ ʟɪꜱᴛ"), "admin:schedule_list")],
-        [("🟦 " + sc(f"ꜰᴏʀᴄᴇ ᴊᴏɪɴ ({len(data.get('force_join', []))}/{MAX_FJ})"), "admin:fj")],
-        [("🟨 " + sc("ʟɪᴠᴇ ɴᴏᴅᴇꜱ"), "admin:status"),
-         ("🟨 " + sc("ɢʟᴏʙᴀʟ ꜱᴛᴀᴛꜱ"), "admin:stats")],
+        [(lbl(C_ADMIN, "ꜱᴄʜᴇᴅᴜʟᴇ"), "admin:schedule"),
+         (lbl(C_ADMIN, "ᴊᴏʙ ʟɪꜱᴛ"), "admin:schedule_list")],
+        [(lbl(C_INFO, f"ꜰᴏʀᴄᴇ ᴊᴏɪɴ ({len(data.get('force_join', []))}/{MAX_FJ})"), "admin:fj")],
+        [(lbl(C_WARN, "ʟɪᴠᴇ ɴᴏᴅᴇꜱ"), "admin:status"),
+         (lbl(C_WARN, "ɢʟᴏʙᴀʟ ꜱᴛᴀᴛꜱ"), "admin:stats")],
         [("🟩 " + sc("ᴀᴅᴍɪɴꜱ"), "admin:admins")],
-        [("🔴 " + sc("ʙᴀɴ"), "admin:ban"), ("🟢 " + sc("ᴜɴʙᴀɴ"), "admin:unban")],
-        [("🔙 " + sc("ʙᴀᴄᴋ"), "home")],
+        [("🔴 " + sc("ʙᴀɴ"), "admin:ban"), (lbl(C_GO, "ᴜɴʙᴀɴ"), "admin:unban")],
+        [(lbl(C_NEUT, "ʙᴀᴄᴋ"), "home")],
     ])
 
 
@@ -696,7 +748,7 @@ async def cmd_start(msg: types.Message, state: FSMContext) -> None:
 @R.message(Command("stop"))
 async def cmd_stop(msg: types.Message) -> None:
     if stop_bombing(msg.from_user.id):
-        await msg.answer(styled_box("ꜱᴛᴏᴘᴘᴇᴅ", sc("ꜱᴛʀɪᴋᴇ ᴀʙᴏʀᴛᴇᴅ."), "stop"),
+        await msg.answer(styled_box("ꜱᴛᴏᴘᴘᴇᴅ", sc("ꜱᴛʀɪᴋᴇ ᴀʙᴏʀᴛᴇᴅ."), "ban"),
                          parse_mode=ParseMode.HTML)
     else:
         await msg.answer(sc("ℹ️ ɴᴏᴛʜɪɴɢ ɪꜱ ʀᴜɴɴɪɴɢ."))
@@ -774,7 +826,7 @@ async def cb_help(cq: types.CallbackQuery) -> None:
             f"5️⃣ {sc('ᴄᴏɴꜰɪʀᴍ ᴀɴᴅ ʟᴀᴜɴᴄʜ')}\n\n"
             f"⚡ {sc('ꜱᴇɴᴅꜱ ꜱᴘʀᴇᴀᴅ ᴏᴠᴇʀ ᴇᴠᴇʀʏ ᴏɴʟɪɴᴇ ꜱɪᴍ')}\n"
             f"📅 {sc('ᴜꜱᴇ ᴛʜᴇ ꜱᴄʜᴇᴅᴜʟᴇʀ ꜰᴏʀ ᴅᴇʟᴀʏᴇᴅ ʀᴜɴꜱ')}\n"
-            f"⏹ {sc('/stop ᴄᴀɴᴄᴇʟꜱ ɪɴꜱᴛᴀɴᴛʟʏ')}"), "gear"),
+            f"⏹ {sc('/stop ᴄᴀɴᴄᴇʟꜱ ɪɴꜱᴛᴀɴᴛʟʏ')}"), "info"),
         reply_markup=back(), parse_mode=ParseMode.HTML)
 
 
@@ -792,7 +844,7 @@ async def cb_bomb_start(cq: types.CallbackQuery, state: FSMContext) -> None:
         styled_box("ꜱᴛᴇᴘ 1/3 · ᴛᴀʀɢᴇᴛ", (
             f"📞 {sc('ꜱᴇɴᴅ ᴛʜᴇ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ')}\n\n"
             f"{sc('ꜰᴏʀᴍᴀᴛ')}: <code>+919876543210</code>\n\n"
-            f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "phone"),
+            f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "mail"),
         reply_markup=cancel_kb(), parse_mode=ParseMode.HTML)
 
 
@@ -839,7 +891,7 @@ async def bomb_count(msg: types.Message, state: FSMContext) -> None:
             f"💬 <code>{esc(data.get('message', '')[:40])}</code>\n"
             f"🔁 <b>{count}</b>\n\n"
             f"<b>{sc('ʟᴀᴜɴᴄʜ?')}</b>"), "rocket"),
-        reply_markup=kb([[("🟢 " + sc("ʟᴀᴜɴᴄʜ"), "bomb:go")],
+        reply_markup=kb([[(lbl(C_GO, "ʟᴀᴜɴᴄʜ"), "bomb:go")],
                         [("🔴 " + sc("ᴄᴀɴᴄᴇʟ"), "home")]]),
         parse_mode=ParseMode.HTML)
 
@@ -868,7 +920,7 @@ async def render_status(cq: types.CallbackQuery, back_cb: str) -> None:
     for i, fb in enumerate(data["firebases"]):
         body += f"🔥 {sc('ɴᴏᴅᴇ')} #{i + 1}: 🟢 <b>{sum(1 for d in devices if d['fb_id'] == fb['id'])}</b>\n"
     body += f"\n🕐 {datetime.now():%H:%M:%S}"
-    await cq.message.edit_text(styled_box("ʟɪᴠᴇ ᴛᴇʟᴇᴍᴇᴛʀʏ", body, "satellite"),
+    await cq.message.edit_text(styled_box("ʟɪᴠᴇ ᴛᴇʟᴇᴍᴇᴛʀʏ", body, "search"),
                                reply_markup=back(back_cb), parse_mode=ParseMode.HTML)
 
 
@@ -926,12 +978,12 @@ async def cb_admin_fj(cq: types.CallbackQuery) -> None:
     channels = data.get("force_join", [])
     body = f"{sc('ᴄʜᴀɴɴᴇʟꜱ')}: <b>{len(channels)}/{MAX_FJ}</b>\n\n"
     rows = []
-    for ch in channels:
+    for i, ch in enumerate(channels):
         body += f"🔗 <code>{esc(ch)}</code>\n"
-        rows.append([("🟥 " + sc(f"ᴅᴇʟᴇᴛᴇ {ch}"), f"admin:fj_del:{ch}")])
+        rows.append([(lbl(C_NO, f"ᴅᴇʟᴇᴛᴇ #{i + 1}"), f"admin:fj_del:{i}")])
     if len(channels) < MAX_FJ:
         rows.append([("🟢 " + sc("ᴀᴅᴅ ᴄʜᴀɴɴᴇʟ"), "admin:fj_add")])
-    rows.append([("🔙 " + sc("ʙᴀᴄᴋ"), "admin:panel")])
+    rows.append([(lbl(C_NEUT, "ʙᴀᴄᴋ"), "admin:panel")])
     await cq.message.edit_text(styled_box("ꜰᴏʀᴄᴇ ᴊᴏɪɴ", body, "lock"),
                                reply_markup=kb(rows), parse_mode=ParseMode.HTML)
 
@@ -969,10 +1021,10 @@ async def fj_add(msg: types.Message, state: FSMContext) -> None:
 
 @R.callback_query(F.data.startswith("admin:fj_del:"))
 async def fj_del(cq: types.CallbackQuery) -> None:
-    ch = cq.data.split(":", 2)[2]
+    idx = int(cq.data.split(":", 2)[2])
     data = load()
-    if ch in data["force_join"]:
-        data["force_join"].remove(ch)
+    if 0 <= idx < len(data.get("force_join", [])):
+        data["force_join"].pop(idx)
         save(data)
     await cq.answer(sc("🗑 ʀᴇᴍᴏᴠᴇᴅ"))
     await cb_admin_fj(cq)
@@ -1000,7 +1052,7 @@ async def fb_url(msg: types.Message, state: FSMContext) -> None:
     await state.update_data(fb_url=url.rstrip("/"))
     await state.set_state(Form.fb_api)
     await msg.answer(styled_box("ᴀᴅᴅ ɴᴏᴅᴇ", (
-        f"🔑 {sc('ꜱᴇɴᴅ ᴛʜᴇ ᴀᴘɪ ᴋᴇʏ ᴏʀ')} <code>skip</code>"), "gear"),
+        f"🔑 {sc('ꜱᴇɴᴅ ᴛʜᴇ ᴀᴘɪ ᴋᴇʏ ᴏʀ')} <code>skip</code>"), "key"),
         reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
@@ -1026,9 +1078,10 @@ async def cb_fb_list(cq: types.CallbackQuery) -> None:
     body = "\n".join(
         f"🔥 {sc('ɴᴏᴅᴇ')} #{i + 1} · 🔑 {'✅' if fb.get('api_key') else '❌'}"
         for i, fb in enumerate(fbs))
-    rows = [[("🟥 " + sc(f"ᴅᴇʟᴇᴛᴇ #{i + 1}"), f"admin:fb_del:{fb['id']}")
-             for i, fb in enumerate(fbs)]]
-    rows.append([("🔙 " + sc("ʙᴀᴄᴋ"), "admin:panel")])
+    buttons = [(lbl(C_NO, f"ᴅᴇʟᴇᴛᴇ #{i + 1}"), f"admin:fb_del:{fb['id']}")
+               for i, fb in enumerate(fbs)]
+    rows = chunked(buttons)
+    rows.append([(lbl(C_NEUT, "ʙᴀᴄᴋ"), "admin:panel")])
     await cq.message.edit_text(styled_box("ɴᴏᴅᴇ ʀᴇɢɪꜱᴛʀʏ", body, "fire"),
                                reply_markup=kb(rows), parse_mode=ParseMode.HTML)
 
@@ -1051,10 +1104,11 @@ async def cb_admins(cq: types.CallbackQuery) -> None:
     body = "\n".join(
         f"👑 <code>{a}</code> · ᴏᴡɴᴇʀ" if a == OWNER_ID else f"👤 <code>{a}</code>"
         for a in admins)
-    rows = [[("🟥 " + sc(f"ʀᴇᴍᴏᴠᴇ {a}"), f"admin:admin_del:{a}")
-             for a in admins if a != OWNER_ID]]
+    buttons = [(lbl(C_NO, f"ʀᴇᴍᴏᴠᴇ {a}"), f"admin:admin_del:{a}")
+               for a in admins if a != OWNER_ID]
+    rows = chunked(buttons)
     rows.append([("🟢 " + sc("ᴀᴅᴅ ᴀᴅᴍɪɴ"), "admin:admin_add")])
-    rows.append([("🔙 " + sc("ʙᴀᴄᴋ"), "admin:panel")])
+    rows.append([(lbl(C_NEUT, "ʙᴀᴄᴋ"), "admin:panel")])
     await cq.message.edit_text(styled_box("ᴀᴅᴍɪɴ ʀᴏꜱᴛᴇʀ", body or "—", "shield"),
                                reply_markup=kb(rows), parse_mode=ParseMode.HTML)
 
@@ -1126,8 +1180,8 @@ async def cb_unban(cq: types.CallbackQuery) -> None:
     banned = data.get("banned", [])
     if not banned:
         return await cq.answer(sc("✅ ɴᴏ ʙᴀɴɴᴇᴅ ᴜꜱᴇʀꜱ."), show_alert=True)
-    rows = [[("🟢 " + sc(f"ᴜɴʙᴀɴ {u}"), f"admin:unban_do:{u}")] for u in banned]
-    rows.append([("🔙 " + sc("ʙᴀᴄᴋ"), "admin:panel")])
+    rows = [[(lbl(C_GO, f"ᴜɴʙᴀɴ {u}"), f"admin:unban_do:{u}")] for u in banned]
+    rows.append([(lbl(C_NEUT, "ʙᴀᴄᴋ"), "admin:panel")])
     await cq.message.edit_text(styled_box("ᴜɴʙᴀɴ", sc("ᴛᴀᴘ ᴀ ᴜꜱᴇʀ:"), "check"),
                                reply_markup=kb(rows), parse_mode=ParseMode.HTML)
 
@@ -1168,7 +1222,7 @@ async def cb_admin_stats(cq: types.CallbackQuery) -> None:
 async def cb_schedule(cq: types.CallbackQuery, state: FSMContext) -> None:
     await state.set_state(Form.sched_number)
     await cq.message.edit_text(styled_box("ɴᴇᴡ ᴊᴏʙ · 1/4 ᴛᴀʀɢᴇᴛ", (
-        f"📞 {sc('ꜱᴇɴᴅ ᴛʜᴇ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ')}\n\n<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "phone"),
+        f"📞 {sc('ꜱᴇɴᴅ ᴛʜᴇ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ')}\n\n<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "mail"),
         reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
@@ -1242,7 +1296,7 @@ async def sched_name(msg: types.Message, state: FSMContext) -> None:
             f"📞 <code>{esc(data.get('number'))}</code>\n"
             f"🔁 <b>{data.get('count')}</b>\n"
             f"🕐 {datetime.fromisoformat(data['fire_at']):%d.%m %H:%M:%S}"), "clock"),
-        reply_markup=kb([[("🟢 " + sc("ᴀʀᴍ ᴊᴏʙ"), "sched:create")],
+        reply_markup=kb([[(lbl(C_GO, "ᴀʀᴍ ᴊᴏʙ"), "sched:create")],
                         [("🔴 " + sc("ᴄᴀɴᴄᴇʟ"), "home")]]),
         parse_mode=ParseMode.HTML)
 
@@ -1250,6 +1304,9 @@ async def sched_name(msg: types.Message, state: FSMContext) -> None:
 @R.callback_query(F.data == "sched:create")
 async def sched_create(cq: types.CallbackQuery, state: FSMContext) -> None:
     d = await state.get_data()
+    if not all(d.get(k) for k in ("number", "message", "count", "fire_at")):
+        await state.clear()
+        return await cq.answer(sc("❌ ꜱᴛᴀᴛᴇ ʟᴏꜱᴛ, ꜱᴛᴀʀᴛ ᴀɢᴀɪɴ."), show_alert=True)
     await state.clear()
     data = load()
     job = {
@@ -1286,8 +1343,8 @@ async def cb_schedule_list(cq: types.CallbackQuery) -> None:
         body += (f"🏷 {esc(j.get('name', '—'))}\n"
                  f"📞 <code>{esc(j['number'])}</code> · 🔁 {j['count']}\n"
                  f"⏳ {fmt_delay(left)}\n\n")
-        rows.append([("🟥 " + sc(f"ᴅᴇʟᴇᴛᴇ {j.get('name', j['id'])}"), f"sched:del:{j['id']}")])
-    rows.append([("🔙 " + sc("ʙᴀᴄᴋ"), "admin:panel")])
+        rows.append([(lbl(C_NO, f"ᴅᴇʟᴇᴛᴇ {j.get('name', j['id'])}"), f"sched:del:{j['id']}")])
+    rows.append([(lbl(C_NEUT, "ʙᴀᴄᴋ"), "admin:panel")])
     await cq.message.edit_text(styled_box("ᴘᴇɴᴅɪɴɢ ᴊᴏʙꜱ", body, "clock"),
                                reply_markup=kb(rows), parse_mode=ParseMode.HTML)
 
