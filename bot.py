@@ -1,11 +1,12 @@
 """
- ✨ ꜱᴍꜱ ʙᴏᴍʙᴇʀ ᴠ6.0 — ɴᴇᴏɴ ᴇᴅɪᴛɪᴏɴ ✨
+ ✨ ꜱᴍꜱ ʙᴏᴍʙᴇʀ ᴠ6.1 — ɴᴇᴏɴ ᴇᴅɪᴛɪᴏɴ ✨
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 • ᴀᴜᴛᴏ-ᴅɪꜱᴄᴏᴠᴇʀ ᴀʟʟ ᴏɴʟɪɴᴇ ᴅᴇᴠɪᴄᴇꜱ ꜰʀᴏᴍ ᴀʟʟ ꜰɪʀᴇʙᴀꜱᴇꜱ
 • ᴛʀᴜᴇ ᴘᴀʀᴀʟʟᴇʟ ʙᴀᴛᴄʜ ꜱᴇɴᴅɪɴɢ (ꜱᴇᴍᴀᴘʜᴏʀᴇ ɢᴜᴀʀᴅᴇᴅ)
 • ꜱᴄʜᴇᴅᴜʟᴇ ʙᴏᴍʙɪɴɢ — ᴍɪɴᴜᴛᴇꜱ / ʜᴏᴜʀꜱ / ᴅᴀʏꜱ, ᴀᴜᴛᴏ ᴇxᴇᴄᴜᴛɪᴏɴ
 • ᴇxᴀᴄᴛ ꜱᴍꜱ ᴄᴏᴜɴᴛ ᴅᴇʟɪᴠᴇʀʏ + ʀᴇᴀʟ-ᴛɪᴍᴇ ᴛᴇʟᴇᴍᴇᴛʀʏ
-• ᴀɴɪᴍᴀᴛᴇᴅ (ᴘʀᴇᴍɪᴜᴍ) ᴇᴍᴏᴊɪ + ᴄᴏʟᴏᴜʀ-ᴄᴏᴅᴇᴅ ʙᴜᴛᴛᴏɴꜱ
+• ᴀɴɪᴍᴀᴛᴇᴅ ᴘʀᴇᴍɪᴜᴍ ᴇᴍᴏᴊɪ + ᴄᴏʟᴏᴜʀ-ᴄᴏᴅᴇᴅ ʙᴜᴛᴛᴏɴꜱ
+• ꜱᴇʟꜰ-ʜᴇᴀʟɪɴɢ ᴇᴍᴏᴊɪ ꜰᴀʟʟʙᴀᴄᴋ (ɴᴏ ᴍᴏʀᴇ DOCUMENT_INVALID)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
 
@@ -14,7 +15,6 @@ import html
 import json
 import logging
 import os
-import random
 import re
 import time
 from datetime import datetime, timedelta
@@ -23,7 +23,9 @@ from typing import Dict, List, Optional
 import aiohttp
 from aiogram import Bot, Dispatcher, F, Router, types
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -42,12 +44,12 @@ log = logging.getLogger("SMSBomber")
 # ════════════════════════════════════════════════════════════
 # CONFIG
 # ════════════════════════════════════════════════════════════
-BOT_TOKEN = "9283457995:AAFIrJXTy_YO3vA9yQ7jDsmxVYm5avozEUc"
+BOT_TOKEN = "9127237499:AAFf_mBz1a5EYHGM3Exi6ifgITI0iE6fFbE"
 OWNER_ID = 6271039736
 DATA_FILE = "bomber_data.json"
-VERSION = "v6.0"
-MAX_CONCURRENT = 500     # hard ceiling
-SEND_BATCH = 50          # requests fired per gather() wave
+VERSION = "v6.1"
+MAX_CONCURRENT = 500
+SEND_BATCH = 50
 MAX_COUNT = 10000
 MAX_FJ = 2
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
@@ -79,40 +81,77 @@ def esc(value) -> str:
 
 
 # ════════════════════════════════════════════════════════════
-# ANIMATED (PREMIUM) EMOJI
-#   IDs come from public animated-emoji packs. If one is retired
-#   the client silently falls back to the plain emoji, so swap
-#   freely. Set USE_PREMIUM_EMOJI = False for plain unicode.
+# ANIMATED (PREMIUM) EMOJI — VERIFIED IDs ONLY
+#   None = no verified document, renders as plain unicode.
+#   Fallbacks are single code points on purpose: Telegram
+#   rejects compound/ZWJ fallbacks with ENTITY_TEXT_INVALID.
+#   Discover your own IDs with @GetEmojiIdBot.
 # ════════════════════════════════════════════════════════════
 USE_PREMIUM_EMOJI = True
 
 EMOJI = {
-    "check":     ("✅", "5368324170671202286"),
-    "cross":     ("❌", "5424818078833715060"),
-    "fire":      ("🔥", "5368581402185541756"),
-    "rocket":    ("🚀", "5375129357377549686"),
-    "bolt":      ("⚡", "5456140674028019486"),
-    "phone":     ("📞", "5390966273327300991"),
-    "chart":     ("📊", "5409029870065441483"),
-    "gear":      ("⚙️", "5341715473882955310"),
-    "sparkle":   ("✨", "5325547803936572038"),
-    "satellite": ("📡", "5406756500108501710"),
-    "shield":    ("🛡", "5408850635996762136"),
-    "stop":      ("⏹", "5416081784641168838"),
-    "clock":     ("⏱", "5373001317042072096"),
-    "bomb":      ("💣", "5449683594425410231"),
-    "party":     ("🎉", "5461151367559141950"),
-    "lock":      ("🔒", "5431398408068074953"),
-    "wave":      ("👋", "5409008750894325673"),
+    "check":     ("✅", "5005905123608626222"),
+    "cross":     ("❌", "5006238181142562001"),
+    "gear":      ("⚙", "5006124257135035716"),
+    "clock":     ("⏱", "5005955039718540263"),
+    "sparkle":   ("✨", "5005768492109006022"),
+    "rocket":    ("🚀", "5006235329284277576"),
+    "wave":      ("👋", "5003593572209918908"),
+    "satellite": ("📡", "5006237189005116582"),
+    "party":     ("🎉", "5006237051566163366"),
+    "globe":     ("🌎", "5005961374795301733"),
+    "fire":      ("🔥", None),
+    "bolt":      ("⚡", None),
+    "phone":     ("📞", None),
+    "chart":     ("📊", None),
+    "shield":    ("🛡", None),
+    "stop":      ("⏹", None),
+    "bomb":      ("💣", None),
+    "lock":      ("🔒", None),
 }
+
+_TG_EMOJI_RE = re.compile(r'<tg-emoji[^>]*>(.*?)</tg-emoji>', re.S)
 
 
 def pe(key: str) -> str:
-    """Return an animated emoji (or its plain fallback)."""
-    glyph, eid = EMOJI[key]
-    if not USE_PREMIUM_EMOJI:
+    """Animated emoji, or its plain fallback when unknown/disabled."""
+    glyph, eid = EMOJI.get(key, ("", None))
+    if not USE_PREMIUM_EMOJI or not eid:
         return glyph
     return f'<tg-emoji emoji-id="{eid}">{glyph}</tg-emoji>'
+
+
+def strip_premium(text: str) -> str:
+    """Collapse every <tg-emoji> tag down to its fallback glyph."""
+    return _TG_EMOJI_RE.sub(r'\1', text)
+
+
+# ════════════════════════════════════════════════════════════
+# SELF-HEALING SESSION
+#   A retired or wrong emoji-id would otherwise hard-fail every
+#   send. On DOCUMENT_INVALID we disable premium emoji process
+#   wide, strip the tags and retry once.
+# ════════════════════════════════════════════════════════════
+class SafeSession(AiohttpSession):
+    async def make_request(self, bot, method, timeout=None):
+        try:
+            return await super().make_request(bot, method, timeout)
+        except TelegramBadRequest as exc:
+            if "DOCUMENT_INVALID" not in str(exc):
+                raise
+
+            global USE_PREMIUM_EMOJI
+            USE_PREMIUM_EMOJI = False
+            log.warning("custom emoji rejected — falling back to plain unicode")
+
+            patch = {}
+            for field in ("text", "caption"):
+                value = getattr(method, field, None)
+                if isinstance(value, str) and "tg-emoji" in value:
+                    patch[field] = strip_premium(value)
+            if not patch:
+                raise
+            return await super().make_request(bot, method.model_copy(update=patch), timeout)
 
 
 # ════════════════════════════════════════════════════════════
@@ -188,7 +227,7 @@ async def send_fj_ui(event, channels: list) -> None:
 
 
 # ════════════════════════════════════════════════════════════
-# FSM — every flow gets its OWN state (no more collisions)
+# FSM — every flow gets its OWN state (no collisions)
 # ════════════════════════════════════════════════════════════
 class Form(StatesGroup):
     fb_url = State()
@@ -250,7 +289,7 @@ def is_banned(uid: int, data: dict) -> bool:
 
 
 # ════════════════════════════════════════════════════════════
-# BUTTON HELPERS  (dict form: {"text":…, "cb":…} or {"text":…, "url":…})
+# BUTTON HELPERS
 # ════════════════════════════════════════════════════════════
 def kb(rows: list) -> types.InlineKeyboardMarkup:
     keyboard = []
@@ -273,7 +312,8 @@ def back(cb: str = "home") -> types.InlineKeyboardMarkup:
     return kb([[("🔙 " + sc("ʙᴀᴄᴋ"), cb)]])
 
 
-CANCEL = lambda cb="home": kb([[("🔴 " + sc("ᴄᴀɴᴄᴇʟ"), cb)]])
+def cancel_kb(cb: str = "home") -> types.InlineKeyboardMarkup:
+    return kb([[("🔴 " + sc("ᴄᴀɴᴄᴇʟ"), cb)]])
 
 
 # ════════════════════════════════════════════════════════════
@@ -600,10 +640,11 @@ async def stop_scheduler() -> None:
 # MENUS
 # ════════════════════════════════════════════════════════════
 def home_text(data: dict) -> str:
+    pending = len([s for s in data.get("schedules", []) if s.get("status") == "pending"])
     return styled_box("ꜱᴍꜱ ʙᴏᴍʙᴇʀ ɢᴀᴛᴇᴡᴀʏ", (
         f"💣 {sc('ᴍᴜʟᴛɪ-ᴅᴇᴠɪᴄᴇ ꜱᴛʀɪᴋᴇ ᴇɴɢɪɴᴇ')}\n"
         f"📡 {sc('ɴᴏᴅᴇꜱ')}: <b>{len(data.get('firebases', []))}</b>  "
-        f"📅 {sc('ᴊᴏʙꜱ')}: <b>{len([s for s in data.get('schedules', []) if s.get('status') == 'pending'])}</b>\n\n"
+        f"📅 {sc('ᴊᴏʙꜱ')}: <b>{pending}</b>\n\n"
         f"<i>{sc('ᴘɪᴄᴋ ᴀɴ ᴀᴄᴛɪᴏɴ ʙᴇʟᴏᴡ · /stop ᴄᴀɴᴄᴇʟꜱ ᴀ ʀᴜɴ')}</i>"), "rocket")
 
 
@@ -667,6 +708,38 @@ async def cmd_cancel(msg: types.Message, state: FSMContext) -> None:
     await msg.answer(sc("🔴 ᴄᴀɴᴄᴇʟʟᴇᴅ. ᴜꜱᴇ /start ᴛᴏ ʀᴇᴛᴜʀɴ."))
 
 
+@R.message(Command("premium"))
+async def cmd_premium(msg: types.Message) -> None:
+    global USE_PREMIUM_EMOJI
+    if not is_admin(msg.from_user.id, load()):
+        return await msg.answer(sc("🚫 ᴀᴅᴍɪɴꜱ ᴏɴʟʏ."))
+    parts = msg.text.split()
+    arg = parts[1].lower() if len(parts) > 1 else "toggle"
+    if arg in ("on", "off"):
+        USE_PREMIUM_EMOJI = arg == "on"
+    else:
+        USE_PREMIUM_EMOJI = not USE_PREMIUM_EMOJI
+    await msg.answer(sc(f"ᴀɴɪᴍᴀᴛᴇᴅ ᴇᴍᴏᴊɪ: {'ᴏɴ' if USE_PREMIUM_EMOJI else 'ᴏꜰꜰ'}"))
+
+
+@R.message(Command("emojitest"))
+async def cmd_emojitest(msg: types.Message) -> None:
+    if not is_admin(msg.from_user.id, load()):
+        return await msg.answer(sc("🚫 ᴀᴅᴍɪɴꜱ ᴏɴʟʏ."))
+    ok, bad = [], []
+    for key, (glyph, eid) in EMOJI.items():
+        if not eid:
+            continue
+        try:
+            await msg.answer(f'<tg-emoji emoji-id="{eid}">{glyph}</tg-emoji> <code>{key}</code>',
+                             parse_mode=ParseMode.HTML)
+            ok.append(key)
+        except TelegramBadRequest:
+            bad.append(key)
+    tail = f"\n<code>{', '.join(bad)}</code>" if bad else ""
+    await msg.answer(sc(f"ᴏᴋ: {len(ok)} · ʙᴀᴅ: {len(bad)}") + tail, parse_mode=ParseMode.HTML)
+
+
 @R.callback_query(F.data == "fj:verify")
 async def cb_fj_verify(cq: types.CallbackQuery, state: FSMContext) -> None:
     channels = load().get("force_join", [])
@@ -720,7 +793,7 @@ async def cb_bomb_start(cq: types.CallbackQuery, state: FSMContext) -> None:
             f"📞 {sc('ꜱᴇɴᴅ ᴛʜᴇ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ')}\n\n"
             f"{sc('ꜰᴏʀᴍᴀᴛ')}: <code>+919876543210</code>\n\n"
             f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "phone"),
-        reply_markup=CANCEL(), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb(), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.bomb_number)
@@ -733,7 +806,7 @@ async def bomb_number(msg: types.Message, state: FSMContext) -> None:
     await msg.answer(styled_box("ꜱᴛᴇᴘ 2/3 · ᴍᴇꜱꜱᴀɢᴇ", (
         f"💬 {sc('ꜱᴇɴᴅ ᴛʜᴇ ꜱᴍꜱ ʙᴏᴅʏ')}\n\n"
         f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "sparkle"),
-        reply_markup=CANCEL(), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb(), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.bomb_message)
@@ -746,7 +819,7 @@ async def bomb_message(msg: types.Message, state: FSMContext) -> None:
         f"🔁 {sc('ʜᴏᴡ ᴍᴀɴʏ ꜱᴍꜱ?')}\n"
         f"{sc('ᴍᴀx')}: <b>{MAX_COUNT}</b>\n\n"
         f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "bolt"),
-        reply_markup=CANCEL(), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb(), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.bomb_count)
@@ -836,10 +909,11 @@ async def cb_admin_panel(cq: types.CallbackQuery) -> None:
     data = load()
     if not is_admin(cq.from_user.id, data):
         return await cq.answer(sc("🚫 ᴀᴅᴍɪɴꜱ ᴏɴʟʏ."), show_alert=True)
+    pending = len([s for s in data.get("schedules", []) if s.get("status") == "pending"])
     await cq.message.edit_text(
         styled_box("ᴀᴅᴍɪɴ ᴄᴏɴꜱᴏʟᴇ", (
             f"🔥 {sc('ɴᴏᴅᴇꜱ')}: <b>{len(data.get('firebases', []))}</b>\n"
-            f"📅 {sc('ᴘᴇɴᴅɪɴɢ ᴊᴏʙꜱ')}: <b>{len([s for s in data.get('schedules', []) if s.get('status') == 'pending'])}</b>\n"
+            f"📅 {sc('ᴘᴇɴᴅɪɴɢ ᴊᴏʙꜱ')}: <b>{pending}</b>\n"
             f"👥 {sc('ᴀᴅᴍɪɴꜱ')}: <b>{len(data.get('admins', []))}</b>\n"
             f"🚫 {sc('ʙᴀɴɴᴇᴅ')}: <b>{len(data.get('banned', []))}</b>"), "shield"),
         reply_markup=admin_menu(data), parse_mode=ParseMode.HTML)
@@ -915,7 +989,7 @@ async def cb_fb_add(cq: types.CallbackQuery, state: FSMContext) -> None:
             f"{sc('ꜱᴇɴᴅ ᴛʜᴇ ʀᴇᴀʟᴛɪᴍᴇ ᴅᴀᴛᴀʙᴀꜱᴇ ᴜʀʟ')}\n\n"
             f"<code>https://project.firebaseio.com</code>\n\n"
             f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "fire"),
-        reply_markup=CANCEL("admin:panel"), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.fb_url)
@@ -927,7 +1001,7 @@ async def fb_url(msg: types.Message, state: FSMContext) -> None:
     await state.set_state(Form.fb_api)
     await msg.answer(styled_box("ᴀᴅᴅ ɴᴏᴅᴇ", (
         f"🔑 {sc('ꜱᴇɴᴅ ᴛʜᴇ ᴀᴘɪ ᴋᴇʏ ᴏʀ')} <code>skip</code>"), "gear"),
-        reply_markup=CANCEL("admin:panel"), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.fb_api)
@@ -991,7 +1065,7 @@ async def cb_admin_add(cq: types.CallbackQuery, state: FSMContext) -> None:
     await cq.message.edit_text(styled_box("ᴀᴅᴅ ᴀᴅᴍɪɴ", (
         f"{sc('ꜱᴇɴᴅ ᴛʜᴇ ᴛᴇʟᴇɢʀᴀᴍ ᴜꜱᴇʀ ɪᴅ')}\n\n"
         f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "shield"),
-        reply_markup=CANCEL("admin:panel"), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.admin_id)
@@ -1028,7 +1102,7 @@ async def cb_ban(cq: types.CallbackQuery, state: FSMContext) -> None:
     await state.set_state(Form.ban_id)
     await cq.message.edit_text(styled_box("ʙᴀɴ ᴜꜱᴇʀ", (
         f"{sc('ꜱᴇɴᴅ ᴛʜᴇ ᴜꜱᴇʀ ɪᴅ')}\n\n<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "cross"),
-        reply_markup=CANCEL("admin:panel"), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.ban_id)
@@ -1095,7 +1169,7 @@ async def cb_schedule(cq: types.CallbackQuery, state: FSMContext) -> None:
     await state.set_state(Form.sched_number)
     await cq.message.edit_text(styled_box("ɴᴇᴡ ᴊᴏʙ · 1/4 ᴛᴀʀɢᴇᴛ", (
         f"📞 {sc('ꜱᴇɴᴅ ᴛʜᴇ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ')}\n\n<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "phone"),
-        reply_markup=CANCEL("admin:panel"), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.sched_number)
@@ -1107,7 +1181,7 @@ async def sched_number(msg: types.Message, state: FSMContext) -> None:
     await state.set_state(Form.sched_message)
     await msg.answer(styled_box("ɴᴇᴡ ᴊᴏʙ · 2/4 ᴍᴇꜱꜱᴀɢᴇ", (
         f"💬 {sc('ꜱᴇɴᴅ ᴛʜᴇ ꜱᴍꜱ ʙᴏᴅʏ')}\n\n<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "sparkle"),
-        reply_markup=CANCEL("admin:panel"), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.sched_message)
@@ -1119,7 +1193,7 @@ async def sched_message(msg: types.Message, state: FSMContext) -> None:
     await msg.answer(styled_box("ɴᴇᴡ ᴊᴏʙ · 3/4 ᴄᴏᴜɴᴛ", (
         f"🔁 {sc('ʜᴏᴡ ᴍᴀɴʏ ꜱᴍꜱ?')} (<b>{MAX_COUNT}</b> {sc('ᴍᴀx')})\n\n"
         f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "bolt"),
-        reply_markup=CANCEL("admin:panel"), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.sched_count)
@@ -1136,7 +1210,7 @@ async def sched_count(msg: types.Message, state: FSMContext) -> None:
         f"⏱ {sc('ʜᴏᴡ ʟᴏɴɢ ᴜɴᴛɪʟ ɪᴛ ꜰɪʀᴇꜱ?')}\n\n"
         f"<code>30m</code> · <code>2h</code> · <code>1d</code> · <code>1h30m</code>\n\n"
         f"<i>{sc('/cancel ᴛᴏ ᴀʙᴏʀᴛ')}</i>"), "clock"),
-        reply_markup=CANCEL("admin:panel"), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.sched_delay)
@@ -1153,17 +1227,18 @@ async def sched_delay(msg: types.Message, state: FSMContext) -> None:
         f"📞 <code>{esc(data.get('number'))}</code>\n"
         f"🔁 <b>{data.get('count')}</b> · ⏱ {fmt_delay(seconds)}\n"
         f"🕐 {fire_at:%d.%m %H:%M:%S}"), "clock"),
-        reply_markup=CANCEL("admin:panel"), parse_mode=ParseMode.HTML)
+        reply_markup=cancel_kb("admin:panel"), parse_mode=ParseMode.HTML)
 
 
 @R.message(Form.sched_name)
 async def sched_name(msg: types.Message, state: FSMContext) -> None:
     label = msg.text.strip()
     data = await state.get_data()
-    await state.update_data(name="—" if label.lower() == "skip" else label[:40])
+    name = "—" if label.lower() == "skip" else label[:40]
+    await state.update_data(name=name)
     await msg.answer(
         styled_box("ᴄᴏɴꜰɪʀᴍ ᴊᴏʙ", (
-            f"🏷 {esc(data.get('name') or label[:40])}\n"
+            f"🏷 {esc(name)}\n"
             f"📞 <code>{esc(data.get('number'))}</code>\n"
             f"🔁 <b>{data.get('count')}</b>\n"
             f"🕐 {datetime.fromisoformat(data['fire_at']):%d.%m %H:%M:%S}"), "clock"),
@@ -1231,7 +1306,8 @@ async def sched_del(cq: types.CallbackQuery) -> None:
 # MAIN
 # ════════════════════════════════════════════════════════════
 async def main() -> None:
-    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot = Bot(BOT_TOKEN, session=SafeSession(),
+              default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(R)
 
@@ -1242,6 +1318,8 @@ async def main() -> None:
         types.BotCommand(command="start", description="open the console"),
         types.BotCommand(command="stop", description="abort a running strike"),
         types.BotCommand(command="cancel", description="abort the current step"),
+        types.BotCommand(command="premium", description="toggle animated emoji"),
+        types.BotCommand(command="emojitest", description="verify emoji ids"),
     ])
 
     await start_scheduler(bot)
