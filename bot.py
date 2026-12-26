@@ -44,7 +44,7 @@ log = logging.getLogger("SMSBomber")
 # ════════════════════════════════════════════════════════════
 # CONFIG
 # ════════════════════════════════════════════════════════════
-BOT_TOKEN = "9127237499:AAFf_mBz1a5EYHGM3Exi6ifgITI0iE6fFbE"
+BOT_TOKEN = "9283457995:AAFIrJXTy_YO3vA9yQ7jDsmxVYm5avozEUc"
 OWNER_ID = 6271039736
 DATA_FILE = "bomber_data.json"
 VERSION = "v6.1"
