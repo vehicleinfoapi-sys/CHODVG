@@ -54,7 +54,7 @@ RETRIES        = 2
 
 DEFAULT_PAYMENT = (
     "<b>💳 Payment</b>\n\n"
-    "UPI: <code>yourupi@okaxis</code>\n"
+    "UPI: <code>shauryaexploits@fam</code>\n"
     "Min: 10 credits = ₹30\n\n"
     "Pay karke screenshot + UTR bhejo, admin 5 min me credit dega."
 )
