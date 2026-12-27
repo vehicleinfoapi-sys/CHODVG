@@ -1,5 +1,5 @@
 # =====================================================================
-#  SMS BLASTER ULTRA  —  Venice build v7 (ANIMATED / MULTI-USER)
+#  SMS BLASTER ULTRA  —  Venice build v8 (FORCE-JOIN BY FORWARD)
 #  Requires:  pip install -U "aiogram>=3.34" aiosqlite aiohttp
 #  Optional speed boost:  pip install aiodns
 #  Colored buttons + premium button icons need Bot API 9.4 (aiogram 3.34+)
@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 import aiosqlite
-from aiogram import Bot, Dispatcher, F, Router
+from aiogram import Bot, Dispatcher, F, Router, BaseMiddleware
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode, ChatMemberStatus
 from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest
@@ -968,6 +968,87 @@ async def need_join(bot, uid):
         except Exception: pass
     return miss
 
+# ===================== FORCE JOIN — helpers =========================
+_join_cache: dict[int, tuple[float, list]] = {}
+JOIN_TTL = 60
+
+def _fwd_chat(msg: Message):
+    """Forwarded channel/group se (chat_id, title) nikaalo, warna None."""
+    fo = getattr(msg, "forward_origin", None)
+    if fo is not None:
+        chat = getattr(fo, "chat", None) or getattr(fo, "sender_chat", None)
+        if chat is not None:
+            title = getattr(chat, "title", None) or getattr(fo, "sender_user_name", None) or str(chat.id)
+            return chat.id, title
+        return None
+    c = getattr(msg, "forward_from_chat", None)
+    if c is not None:
+        return c.id, (c.title or str(c.id))
+    return None
+
+async def _resolve_invite(bot: Bot, chat_id: int):
+    """Public username -> invite; warna fresh invite link; warna primary link."""
+    chat = None
+    try:
+        chat = await bot.get_chat(chat_id)
+    except Exception:
+        pass
+    if chat is not None and getattr(chat, "username", None):
+        return f"https://t.me/{chat.username}"
+    try:
+        lk = await bot.create_chat_invite_link(chat_id, name="force")
+        if lk and lk.invite_link:
+            return lk.invite_link
+    except Exception:
+        pass
+    if chat is not None and getattr(chat, "invite_link", None):
+        return chat.invite_link
+    return None
+
+def join_text():
+    return (f"{e('lock')} <b>Pehle join karo</b>\n{hb(8)}\n"
+            f"{e('info')} Neeche join karke <b>JOINED</b> dabao.")
+
+def join_kb(miss):
+    kb = [[btn(f"JOIN {m['title'][:28]}", url=m["invite"], style="primary", icon="siren")]
+          for m in miss]
+    kb.append([btn("JOINED", cb="checkjoin", style="success", icon="ok")])
+    return InlineKeyboardMarkup(inline_keyboard=kb)
+
+async def missing_cached(bot, uid):
+    hit = _join_cache.get(uid)
+    if hit and time.time() - hit[0] < JOIN_TTL:
+        return hit[1]
+    miss = await need_join(bot, uid)
+    _join_cache[uid] = (time.time(), miss)
+    return miss
+
+class ForceGuard(BaseMiddleware):
+    """Bina force join kiye koi button/command nahi chalega. Admins exempt."""
+    async def __call__(self, handler, event, data):
+        bot = data.get("bot")
+        user = data.get("event_from_user") or getattr(event, "from_user", None)
+        if bot is None or user is None or is_admin(user.id):
+            return await handler(event, data)
+        if isinstance(event, Message) and (event.text or "").lstrip().startswith("/start"):
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery) and event.data == "checkjoin":
+            return await handler(event, data)
+        miss = await missing_cached(bot, user.id)
+        if not miss:
+            return await handler(event, data)
+        kb, txt = join_kb(miss), join_text()
+        if isinstance(event, CallbackQuery):
+            try: await event.answer("🔒 Pehle join karo", show_alert=True)
+            except Exception: pass
+            try: await safe_edit(event.message, txt, kb)
+            except Exception:
+                try: await event.message.answer(txt, reply_markup=kb)
+                except Exception: pass
+            return None
+        await safe_answer(event, txt, kb)
+        return None
+
 @router.message(CommandStart())
 async def start(msg: Message, bot: Bot):
     uid = msg.from_user.id
@@ -990,9 +1071,8 @@ async def start(msg: Message, bot: Bot):
         await safe_answer(msg, f"{e('cross')} Banned. {SUPPORT}"); return
     miss = await need_join(bot, uid)
     if miss:
-        kb = [[btn(f"JOIN {m['title']}", url=m["invite"], style="primary", icon="siren")] for m in miss]
-        kb.append([btn("JOINED", cb="checkjoin", style="success", icon="ok")])
-        await safe_answer(msg, f"{e('lock')} <b>Pehle join karo</b>", InlineKeyboardMarkup(inline_keyboard=kb))
+        _join_cache[uid] = (time.time(), miss)
+        await safe_answer(msg, join_text(), join_kb(miss))
         return
     # animated welcome
     m = await msg.answer(f"{ORBIT[0]} <b>Welcome</b>")
@@ -1010,6 +1090,7 @@ async def u_cancel(msg: Message, state: FSMContext):
 
 @router.callback_query(F.data=="checkjoin")
 async def cb_cj(cb: CallbackQuery, bot: Bot):
+    _join_cache.pop(cb.from_user.id, None)
     if await need_join(bot, cb.from_user.id):
         await cb.answer("❌ Baaki hai", show_alert=True); return
     await safe_edit(cb.message, home_text(await get_user(cb.from_user.id)), menu_kb(cb.from_user.id))
@@ -1438,10 +1519,11 @@ async def a_check(cb: CallbackQuery):
     await safe_edit(cb.message, f"{e('ok')} Live {live} · {e('cross')} Dead {len(PANEL_BY_NAME)-live}",
                     back_kb("adm"))
 
+# ------------------------- FORCE JOIN (FORWARD) ---------------------
 @admin_router.callback_query(F.data=="a:force")
 async def a_force(cb: CallbackQuery):
     rows = await q("SELECT * FROM force")
-    t = "\n".join(f"{e('lock')} {r['title']} <code>{r['chat_id']}</code>" for r in rows) or f"{e('info')} Khali"
+    t = "\n".join(f"{e('lock')} {html.escape(r['title'])} <code>{r['chat_id']}</code>" for r in rows) or f"{e('info')} Khali"
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [btn("Add", cb="a:fadd", style="success", icon="plus"),
          btn("Del", cb="a:fdadd", style="danger", icon="trash")],
@@ -1452,28 +1534,63 @@ async def a_force(cb: CallbackQuery):
 @admin_router.callback_query(F.data=="a:fadd")
 async def a_fadd(cb: CallbackQuery, state: FSMContext):
     await state.set_state(Adm.force_add)
-    await safe_edit(cb.message, f"{e('plus')} <code>chat_id title invite</code>")
+    await safe_edit(cb.message,
+        f"{e('plus')} <b>Us channel se koi bhi msg FORWARD karo</b>\n"
+        f"{e('info')} Auto chat_id + invite ban jayega.\n"
+        f"{e('warn')} Bot ko channel me admin hona chahiye (Invite Users).\n"
+        f"{e('page')} Manual: <code>chat_id title invite</code>",
+        back_kb("a:force"))
     await cb.answer()
 
-@admin_router.message(Adm.force_add, F.text)
-async def a_fadd_do(msg: Message, state: FSMContext):
-    p = msg.text.split(maxsplit=2)
-    if len(p) < 3: await safe_answer(msg, f"{e('cross')}"); return
+@admin_router.message(Adm.force_add)
+async def a_fadd_do(msg: Message, state: FSMContext, bot: Bot):
+    got = _fwd_chat(msg)
+    if got:
+        chat_id, title = got
+        if chat_id > 0:
+            await safe_answer(msg, f"{e('cross')} Ye user ka forward hai — channel/group se forward karo.")
+            return
+        link = await _resolve_invite(bot, chat_id)
+        if not link:
+            await safe_answer(msg,
+                f"{e('cross')} Invite link nahi bana.\nBot ko us channel me <b>admin</b> banao "
+                f"(Invite Users permission), phir dobara forward karo.")
+            return
+        await state.clear()
+        await x("INSERT OR REPLACE INTO force(chat_id,title,invite) VALUES(?,?,?)",
+                (str(chat_id), title[:64], link))
+        _join_cache.clear()
+        await log_admin(msg.from_user.id, "force_add", str(chat_id))
+        await safe_answer(msg,
+            f"{e('ok')} <b>FORCE JOIN ADDED</b>\n{e('lock')} {html.escape(title)}\n"
+            f"<code>{chat_id}</code>\n{html.escape(link)}", back_kb("a:force"))
+        return
+    p = (msg.text or "").split(maxsplit=2)
+    if len(p) < 3:
+        await safe_answer(msg, f"{e('warn')} Channel se forward karo, ya <code>chat_id title invite</code>")
+        return
     await state.clear()
-    await x("INSERT OR REPLACE INTO force(chat_id,title,invite) VALUES(?,?,?)",(p[0],p[1],p[2]))
-    await safe_answer(msg, f"{e('ok')} Added")
+    await x("INSERT OR REPLACE INTO force(chat_id,title,invite) VALUES(?,?,?)", (p[0], p[1], p[2]))
+    _join_cache.clear()
+    await safe_answer(msg, f"{e('ok')} Added", back_kb("a:force"))
 
 @admin_router.callback_query(F.data=="a:fdadd")
 async def a_fdadd(cb: CallbackQuery, state: FSMContext):
-    await state.set_state(Adm.force_del)   # own state, no 'del' kwarg needed
-    await safe_edit(cb.message, f"{e('trash')} <b>chat_id bhejo</b>")
+    await state.set_state(Adm.force_del)
+    await safe_edit(cb.message, f"{e('trash')} <b>Channel se msg forward karo</b> ya chat_id bhejo",
+                    back_kb("a:force"))
     await cb.answer()
 
-@admin_router.message(Adm.force_del, F.text)
+@admin_router.message(Adm.force_del)
 async def a_fdadd_do(msg: Message, state: FSMContext):
+    got = _fwd_chat(msg)
+    cid = str(got[0]) if got else (msg.text or "").strip()
     await state.clear()
-    await x("DELETE FROM force WHERE chat_id=?", (msg.text.strip(),))
-    await safe_answer(msg, f"{e('ok')} Removed")
+    if not cid:
+        await safe_answer(msg, f"{e('cross')} Kuch nahi mila"); return
+    await x("DELETE FROM force WHERE chat_id=?", (cid,))
+    _join_cache.clear()
+    await safe_answer(msg, f"{e('ok')} Removed <code>{html.escape(cid)}</code>", back_kb("a:force"))
 
 @admin_router.callback_query(F.data=="a:set")
 async def a_set(cb: CallbackQuery):
@@ -1549,6 +1666,9 @@ async def main():
     await validate_emoji(bot)
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(admin_router); dp.include_router(router)
+    _guard = ForceGuard()
+    dp.message.outer_middleware(_guard)
+    dp.callback_query.outer_middleware(_guard)
     for _ in range(WORKERS): asyncio.create_task(worker(bot))
     await bot.delete_webhook(drop_pending_updates=True)
     log.info("ULTRA up | panels=%d workers=%d dns=%s", len(PANEL_BY_NAME), WORKERS, _HAS_AIODNS)
