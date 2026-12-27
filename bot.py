@@ -1,5 +1,5 @@
 # =====================================================================
-#  SMS BLASTER ULTRA  —  Venice build v5 (ANIMATED / MULTI-USER)
+#  SMS BLASTER ULTRA  —  Venice build v6 (ANIMATED / MULTI-USER)
 #  Requires:  pip install -U "aiogram>=3.34" aiosqlite aiohttp
 #  Optional speed boost:  pip install aiodns
 #  Colored buttons + premium button icons need Bot API 9.4 (aiogram 3.34+)
@@ -41,6 +41,8 @@ BOT_NAME    = "SMS BLASTER ULTRA"
 SUPPORT     = "@qtipy"
 
 SMS_PER_CREDIT = 20
+MIN_SMS        = 20      # minimum messages per blast
+MAX_SMS        = 400     # maximum messages per blast
 REFER_REWARD   = 3
 COOLDOWN       = 20
 FREE_TRIAL     = 1
@@ -205,6 +207,9 @@ def fmt_t(s):
 
 def spark(i):
     return STARS[i % len(STARS)]
+
+def cost_of(n: int) -> int:
+    return max(1, math.ceil(n / SMS_PER_CREDIT))
 
 # ============================ PANELS ================================
 PANELS_RAW = """
@@ -705,6 +710,7 @@ class Job:
     phone: str
     text: str
     chat: int
+    want: int = 0                    # user-chosen message count
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     stage: str = "queue"
     total: int = 0
@@ -735,22 +741,25 @@ class Anim:
         if j.stage == "queue":
             return (f"{SPIN[i%len(SPIN)]} <b>QUEUE ME HO</b>\n{hb(i)}\n"
                     f"{e('clock')} Position: <b>{list(JOBS).index(j.id)+1}</b>\n"
+                    f"{e('sms')} Target: <b>{j.want}</b> SMS\n"
                     f"{e('users')} Running: <b>{sum(1 for x_ in JOBS.values() if x_.stage=='run')}</b>/{WORKERS}\n"
                     f"{e('info')} Queue me wait karo...")
         if j.stage == "scan":
             return (f"{ORBIT[i%len(ORBIT)]} <b>PANELS SCAN HO RAHE HAIN</b>\n{hb(i)}\n"
                     f"{e('panel')} Loaded: <b>{len(PANEL_BY_NAME)}</b>\n"
+                    f"{e('sms')} Target: <b>{j.want}</b> SMS\n"
                     f"{PULSE[i%len(PULSE)]} live clients dhoondhe ja rahe hain...")
         if j.stage in ("run","cancel"):
             el = time.time() - j.started
-            pct = (j.panels_done / j.panels_total * 100) if j.panels_total else 0
+            done = j.sent + j.fail
+            pct = (done / j.want * 100) if j.want else 0
             eta = (el / pct * (100-pct)) if pct > 0 else 0
             head = f"{e('skull')} <b>CANCELLING</b>" if j.stage=="cancel" else \
                    f"{ROCKET[i%len(ROCKET)]} <b>BLASTING</b> {spark(i)}"
             tail = "\n".join(j.ticker[-6:]) or "…"
             return (f"{head}\n{hb(i)}\n"
                     f"{bar(pct, 12, i)} <b>{pct:.0f}%</b>\n"
-                    f"{e('sms')} Sent <b>{j.sent}</b>  {e('cross')} Fail <b>{j.fail}</b>\n"
+                    f"{e('sms')} Sent <b>{j.sent}</b>/{j.want}  {e('cross')} Fail <b>{j.fail}</b>\n"
                     f"{e('panel')} Panels <b>{j.panels_done}</b>/{j.panels_total}\n"
                     f"{e('clock')} {fmt_t(el)}  ETA {fmt_t(eta)}\n"
                     f"{e('fire')} Speed <b>{j.sent/max(el,.5):.0f}</b>/s\n"
@@ -800,9 +809,34 @@ async def run_job(bot: Bot, job: Job):
             await add_credits(job.uid, job.cost)
             return
 
-        job.total = sum(len(v[1]) for v in live.values())
-        job.panels_total = len(live)
-        job.cost = max(1, math.ceil(job.total / SMS_PER_CREDIT))
+        # ---- build the exact target list, round-robin across panels ----
+        queues: dict[str, list] = {n: [] for n in live}
+        cur = {n: 0 for n in live}
+        active = list(live)
+        picked = 0
+        while picked < job.want and active:
+            for n in list(active):
+                path, ids = live[n]
+                if cur[n] >= len(ids):
+                    active.remove(n)
+                    continue
+                queues[n].append((path, ids[cur[n]]))
+                cur[n] += 1
+                picked += 1
+                if picked >= job.want:
+                    break
+
+        queues = {n: q_ for n, q_ in queues.items() if q_}
+        if not queues:
+            job.stage = "done"
+            anim.stop = True; await atask
+            await safe_edit(job.status_msg, f"{e('cross')} <b>Target nahi bana</b>", back_kb())
+            return
+
+        job.want = sum(len(v) for v in queues.values())   # clamp to what exists
+        job.panels_total = len(queues)
+        job.cost = cost_of(job.want)
+
         u = await get_user(job.uid)
         if u["credits"] < job.cost:
             job.stage = "done"; anim.stop = True; await atask
@@ -813,31 +847,43 @@ async def run_job(bot: Bot, job: Job):
         await x("UPDATE users SET credits=credits-? WHERE id=?", (job.cost, job.uid))
 
         job.stage = "run"; job.started = time.time()
-        order = list(live)
-        idx = {n: 0 for n in order}
-        active = list(order)
+        reserved = 0
+        panel_list = list(queues)
+
+        def claim(n) -> list:
+            """Sync reservation so parallel tasks never overshoot job.want."""
+            nonlocal reserved
+            budget = job.want - reserved
+            if budget <= 0:
+                return []
+            take = queues[n][:min(CHUNK, budget)]
+            del queues[n][:len(take)]
+            reserved += len(take)
+            return take
 
         async def fire(n):
-            path, ids = live[n]
-            chunk = ids[idx[n]: idx[n]+CHUNK]
-            idx[n] += CHUNK
-            async with jsem:
-                res = await asyncio.gather(
-                    *[asyncio.wait_for(ENG.send(n, path, c, job.phone, job.text), 20) for c in chunk],
-                    return_exceptions=True)
-            ok = sum(1 for r in res if r is True)
-            job.sent += ok; job.fail += len(res)-ok
-            buf("UPDATE panels SET ok=ok+?, fail=fail+? WHERE name=?", (ok, len(res)-ok, n))
-            job.ticker.append(f"{'🟢' if ok else '🔴'} {n[:22]} +{ok}/{len(res)}")
-            if idx[n] >= len(ids):
+            take = claim(n)
+            if take:
+                async with jsem:
+                    res = await asyncio.gather(
+                        *[asyncio.wait_for(ENG.send(n, p, c, job.phone, job.text), 20)
+                          for p, c in take],
+                        return_exceptions=True)
+                ok = sum(1 for r in res if r is True)
+                job.sent += ok; job.fail += len(res) - ok
+                buf("UPDATE panels SET ok=ok+?, fail=fail+? WHERE name=?",
+                    (ok, len(res) - ok, n))
+                job.ticker.append(f"{'🟢' if ok else '🔴'} {n[:22]} +{ok}/{len(res)}")
+            if not queues[n]:
                 job.panels_done += 1
-                if n in active: active.remove(n)
+                if n in panel_list: panel_list.remove(n)
 
-        while active and not job.cancel.is_set():
-            await asyncio.gather(*(fire(n) for n in list(active)))
+        while panel_list and not job.cancel.is_set() and reserved < job.want:
+            await asyncio.gather(*(fire(n) for n in list(panel_list)))
 
         cancelled = job.cancel.is_set()
-        used = max(1, math.ceil((job.panels_done / max(job.panels_total,1)) * job.cost))
+        done = job.sent + job.fail
+        used = max(1, math.ceil((done / max(job.want, 1)) * job.cost))
         refund = max(0, job.cost - used) if cancelled else 0
         if refund: await add_credits(job.uid, refund)
         if not cancelled:
@@ -850,8 +896,8 @@ async def run_job(bot: Bot, job: Job):
         anim.stop = True; await asyncio.sleep(0.05); await atask
         head = f"{e('skull')} <b>STOPPED</b>" if cancelled else f"{e('ok')} <b>BLAST COMPLETE</b>"
         await safe_edit(job.status_msg,
-            f"{head}\n{bar(100 if not cancelled else 0,12)}\n"
-            f"{e('sms')} Sent <b>{job.sent}</b>\n{e('cross')} Fail <b>{job.fail}</b>\n"
+            f"{head}\n{bar(100 if not cancelled else (done/job.want*100 if job.want else 0),12)}\n"
+            f"{e('sms')} Sent <b>{job.sent}</b>/{job.want}\n{e('cross')} Fail <b>{job.fail}</b>\n"
             f"{e('panel')} Panels <b>{job.panels_done}</b>/{job.panels_total}\n"
             f"{e('clock')} {fmt_t(el)}  {e('fire')} {job.sent/max(el,.5):.0f}/s\n"
             f"{e('money')} Cost <b>{used}</b>" + (f" (refund {refund})" if refund else ""),
@@ -878,7 +924,7 @@ router = Router(); admin_router = Router()
 BOT_REF: Bot | None = None
 
 class Sms(StatesGroup):
-    number = State(); message = State(); confirm = State()
+    number = State(); message = State(); count = State(); confirm = State()
 class Adm(StatesGroup):
     bc = State(); credits = State(); panel_add = State(); panel_del = State()
     force_add = State(); force_del = State(); setv = State(); redeem = State(); find = State()
@@ -907,7 +953,7 @@ def home_text(u):
             f"{e('users')} <b>{html.escape(u['name'] or 'N/A')}</b>\n"
             f"{e('money')} Credits <b>{u['credits']}</b> → <b>{u['credits']*SMS_PER_CREDIT}</b> SMS\n"
             f"{e('gift')} Referrals <b>{u['ref_count']}</b> · {REFER_REWARD}c each\n"
-            f"{e('bolt')} 1c = {SMS_PER_CREDIT} SMS\n\nKuch chuno 👇")
+            f"{e('bolt')} 1c = {SMS_PER_CREDIT} SMS · {MIN_SMS}-{MAX_SMS} per blast\n\nKuch chuno 👇")
 
 async def need_join(bot, uid):
     rows = await q("SELECT chat_id,title,invite FROM force")
@@ -969,8 +1015,9 @@ async def cb_home(cb: CallbackQuery):
 async def cb_help(cb: CallbackQuery):
     await safe_edit(cb.message,
         f"{e('info')} <b>HELP</b>\n{hb(3)}\n"
-        f"1️⃣ Credits lo\n2️⃣ START BLAST → number + message\n"
+        f"1️⃣ Credits lo\n2️⃣ START BLAST → number → message → kitne SMS\n"
         f"3️⃣ Bot {len(PANEL_BY_NAME)} panels pe parallel blast karega\n\n"
+        f"{e('sms')} Min <b>{MIN_SMS}</b> · Max <b>{MAX_SMS}</b> SMS per blast\n"
         f"{e('money')} 1 credit = {SMS_PER_CREDIT} SMS\n{e('gift')} Refer = {REFER_REWARD}c\n"
         f"{e('clock')} Cooldown {COOLDOWN}s\n{e('warn')} DND numbers pe SMS na aaye to normal\n"
         f"{e('siren')} Support {SUPPORT}", back_kb())
@@ -983,7 +1030,7 @@ async def cb_load(cb: CallbackQuery):
            f"{e('users')} Running jobs <b>{len(run)}</b>/{WORKERS}\n"
            f"{e('clock')} Queued <b>{QUEUE.qsize()}</b>\n")
     for j in run[:6]:
-        txt += f"\n{e('rocket')} <code>{j.id}</code> {j.sent} sent · {j.panels_done}/{j.panels_total}"
+        txt += f"\n{e('rocket')} <code>{j.id}</code> {j.sent}/{j.want} · {j.panels_done}/{j.panels_total}"
     await safe_edit(cb.message, txt, back_kb())
     await cb.answer()
 
@@ -1029,7 +1076,7 @@ async def cb_paid(cb: CallbackQuery, bot: Bot):
 async def cb_send(cb: CallbackQuery, state: FSMContext):
     u = await get_user(cb.from_user.id)
     if u["credits"] < 1:
-        await cb.answer("❌ Credits nahi", show_alert=True); return
+        await cb.answer(f"❌ Min {MIN_SMS} SMS = 1 credit chahiye", show_alert=True); return
     if USER_JOB.get(cb.from_user.id):
         await cb.answer("⏳ Tera ek blast already chal raha hai", show_alert=True); return
     if time.time() - u["last_blast"] < COOLDOWN:
@@ -1049,13 +1096,33 @@ async def s_num(msg: Message, state: FSMContext):
 @router.message(Sms.message, F.text)
 async def s_msg(msg: Message, state: FSMContext):
     await state.update_data(message=msg.text[:300] or "Hello")
-    d = await state.get_data(); await state.set_state(Sms.confirm)
+    await state.set_state(Sms.count)
+    await safe_answer(msg,
+        f"{e('dice')} <b>Kitne SMS bhejne hain?</b>\n{hb(11)}\n"
+        f"Min <b>{MIN_SMS}</b> · Max <b>{MAX_SMS}</b>\n"
+        f"{e('money')} 1 credit = {SMS_PER_CREDIT} SMS")
+
+@router.message(Sms.count, F.text)
+async def s_count(msg: Message, state: FSMContext):
+    digits = "".join(c for c in msg.text if c.isdigit())
+    if not digits:
+        await safe_answer(msg, f"{e('cross')} Sirf number bhejo ({MIN_SMS}-{MAX_SMS})"); return
+    n = int(digits)
+    if n < MIN_SMS or n > MAX_SMS:
+        await safe_answer(msg, f"{e('warn')} {MIN_SMS} se {MAX_SMS} ke beech chuno"); return
+    await state.update_data(count=n)
+    d = await state.get_data()
+    u = await get_user(msg.from_user.id)
+    cost = cost_of(n)
+    warn = "" if u["credits"] >= cost else f"\n{e('warn')} Credits kam! Chahiye <b>{cost}</b>, hai <b>{u['credits']}</b>"
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [btn("BLAST NOW", cb="go", style="success", icon="fire")],
         [btn("Cancel", cb="home", style="danger", icon="cross")]])
     await safe_answer(msg, f"{e('info')} <b>CONFIRM</b>\n{hb(11)}\n"
                      f"{e('sms')} Number <code>{d.get('number','')}</code>\n"
-                     f"{e('page')} Msg {html.escape(d.get('message',''))}", kb)
+                     f"{e('page')} Msg {html.escape(d.get('message',''))}\n"
+                     f"{e('rocket')} Qty <b>{n}</b> SMS\n"
+                     f"{e('money')} Cost <b>{cost}</b> credit{warn}", kb)
 
 @router.callback_query(F.data=="go", Sms.confirm)
 async def cb_go(cb: CallbackQuery, state: FSMContext, bot: Bot):
@@ -1063,13 +1130,16 @@ async def cb_go(cb: CallbackQuery, state: FSMContext, bot: Bot):
     uid = cb.from_user.id
     if USER_JOB.get(uid):
         await cb.answer("⏳ Already running", show_alert=True); return
-    if not d.get("number"):
+    if not d.get("number") or not d.get("count"):
         await cb.answer("❌ Data gaya, dobara bhej", show_alert=True); return
-    job = Job(id=jid(), uid=uid, phone=d["number"], text=d.get("message") or "Hello", chat=cb.message.chat.id)
+    job = Job(id=jid(), uid=uid, phone=d["number"],
+              text=d.get("message") or "Hello", chat=cb.message.chat.id,
+              want=int(d["count"]))
     job.status_msg = await bot.send_message(uid, f"{SPIN[0]} <b>QUEUE...</b>")
     JOBS[job.id] = job; USER_JOB[uid] = job.id
     await QUEUE.put(job)
     await safe_edit(cb.message, f"{e('ok')} Queued as <code>{job.id}</code>\n"
+                               f"{e('sms')} Qty <b>{job.want}</b>\n"
                                f"{e('users')} Position {QUEUE.qsize()}", back_kb())
     await cb.answer("🚀")
 
@@ -1142,7 +1212,7 @@ async def a_jobs(cb: CallbackQuery):
         await cb.answer(); return
     kb, txt = [], f"{e('rocket')} <b>ACTIVE JOBS</b>\n{hb(4)}\n"
     for j in list(JOBS.values())[:10]:
-        txt += f"\n{e('sms')} <code>{j.id}</code> u:{j.uid} {j.stage} {j.sent}"
+        txt += f"\n{e('sms')} <code>{j.id}</code> u:{j.uid} {j.stage} {j.sent}/{j.want}"
         kb.append([btn(f"STOP {j.id}", cb=f"stop:{j.id}", style="danger", icon="stop")])
     kb.append([btn("Back", cb="adm", style="primary", icon="back")])
     await safe_edit(cb.message, txt, InlineKeyboardMarkup(inline_keyboard=kb))
@@ -1398,4 +1468,4 @@ async def main():
 
 if __name__ == "__main__":
     try: asyncio.run(main())
-    except (KeyboardInterrupt, SystemExit): print("Bye")
+    except (KeyboardInterrupt, SystemExit): raise SystemExit("Bye")
