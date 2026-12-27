@@ -1,5 +1,5 @@
 # =====================================================================
-#  SMS BLASTER ULTRA  —  Venice build v6 (ANIMATED / MULTI-USER)
+#  SMS BLASTER ULTRA  —  Venice build v7 (ANIMATED / MULTI-USER)
 #  Requires:  pip install -U "aiogram>=3.34" aiosqlite aiohttp
 #  Optional speed boost:  pip install aiodns
 #  Colored buttons + premium button icons need Bot API 9.4 (aiogram 3.34+)
@@ -107,6 +107,7 @@ PE = {
 VALID_EMOJI: set[str] = set()   # filled at boot by Telegram itself
 EMOJI_OFF = False               # global kill-switch on DOCUMENT_INVALID
 TAG_RE = re.compile(r'<tg-emoji emoji-id="\d+">(.*?)</tg-emoji>', re.S)
+UTR_RE = re.compile(r"\b\d{9,22}\b")
 
 def _emoji_ok(key: str) -> bool:
     return (not EMOJI_OFF) and PE[key][0] in VALID_EMOJI
@@ -925,6 +926,8 @@ BOT_REF: Bot | None = None
 
 class Sms(StatesGroup):
     number = State(); message = State(); count = State(); confirm = State()
+class Pay(StatesGroup):
+    proof = State()
 class Adm(StatesGroup):
     bc = State(); credits = State(); panel_add = State(); panel_del = State()
     force_add = State(); force_del = State(); setv = State(); redeem = State(); find = State()
@@ -999,6 +1002,12 @@ async def start(msg: Message, bot: Bot):
         except Exception: pass
     await safe_edit(m, home_text(await get_user(uid)), menu_kb(uid))
 
+@router.message(Command("cancel"))
+async def u_cancel(msg: Message, state: FSMContext):
+    """Wipe any pending FSM state. Registered early so it wins over text steps."""
+    await state.clear()
+    await safe_answer(msg, f"{e('cross')} <b>Cancelled</b>", menu_kb(msg.from_user.id))
+
 @router.callback_query(F.data=="checkjoin")
 async def cb_cj(cb: CallbackQuery, bot: Bot):
     if await need_join(bot, cb.from_user.id):
@@ -1007,7 +1016,8 @@ async def cb_cj(cb: CallbackQuery, bot: Bot):
     await cb.answer("✅")
 
 @router.callback_query(F.data=="home")
-async def cb_home(cb: CallbackQuery):
+async def cb_home(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
     await safe_edit(cb.message, home_text(await get_user(cb.from_user.id)), menu_kb(cb.from_user.id))
     await cb.answer()
 
@@ -1062,14 +1072,65 @@ async def cb_buy(cb: CallbackQuery):
     await safe_edit(cb.message, await setting("payment", DEFAULT_PAYMENT), kb)
     await cb.answer()
 
+# ------------------------ PAYMENT PROOF FLOW ------------------------
 @router.callback_query(F.data=="paid")
-async def cb_paid(cb: CallbackQuery, bot: Bot):
-    t = (f"{e('money')} <b>PAYMENT REQUEST</b>\n{e('users')} {cb.from_user.full_name}\n"
-         f"{e('info')} <code>{cb.from_user.id}</code> @{cb.from_user.username or '-'}")
+async def cb_paid(cb: CallbackQuery, state: FSMContext):
+    """Opens the proof collector instead of just pinging admins."""
+    await state.set_state(Pay.proof)
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [btn("Cancel", cb="home", style="danger", icon="cross")]])
+    await safe_edit(cb.message,
+        f"{e('money')} <b>PAYMENT PROOF</b>\n{hb(2)}\n\n"
+        f"{e('page')} Screenshot bhejo (photo ya PDF)\n"
+        f"{e('info')} Sath me <b>UTR / Transaction ID</b> likho — caption me ya alag message me.\n\n"
+        f"{e('clock')} Admin verify karke credit dega. /cancel se bahar nikal sakte ho.",
+        kb)
+    await cb.answer()
+
+@router.message(Pay.proof, Command("cancel"))
+async def pay_cancel(msg: Message, state: FSMContext):
+    await state.clear()
+    await safe_answer(msg, f"{e('cross')} Cancelled", menu_kb(msg.from_user.id))
+
+@router.message(Pay.proof)
+async def pay_proof(msg: Message, state: FSMContext, bot: Bot):
+    """Any content in Pay.proof = a proof. Copy it straight to every admin."""
+    await state.clear()
+    u = await get_user(msg.from_user.id)
+    raw = (msg.text or msg.caption or "").strip()
+    m = UTR_RE.search(raw)
+    utr = m.group(0) if m else "-"
+
+    head = (f"{e('money')} <b>NEW PAYMENT PROOF</b>\n{hb(6)}\n"
+            f"{e('users')} {html.escape(msg.from_user.full_name)}\n"
+            f"{e('info')} <code>{msg.from_user.id}</code> @{msg.from_user.username or '-'}\n"
+            f"{e('money')} Balance <b>{u['credits']}</b>c\n"
+            f"{e('page')} UTR <code>{html.escape(utr)}</code>")
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        btn(f"GIVE {msg.from_user.id}", cb=f"pg:{msg.from_user.id}",
+            style="success", icon="plus")]])
+
+    sent = 0
     for a in ADMIN_IDS:
-        try: await bot.send_message(a, t)
-        except Exception: pass
-    await cb.answer("✅ Admin ko bhej diya", show_alert=True)
+        try:
+            await bot.send_message(a, head, reply_markup=kb)
+            await msg.copy_to(a)          # real photo / pdf / text goes along
+            sent += 1
+        except Exception:
+            log.exception("pay notify -> %s", a)
+
+    await log_admin(msg.from_user.id, "payment_proof", f"utr={utr} admins={sent}")
+
+    if sent:
+        await safe_answer(msg,
+            f"{e('ok')} <b>Proof admin ko bhej diya</b>\n"
+            f"{e('page')} UTR <code>{html.escape(utr)}</code>\n"
+            f"{e('clock')} Verify hone ke baad credit mil jayega.",
+            menu_kb(msg.from_user.id))
+    else:
+        await safe_answer(msg,
+            f"{e('warn')} Admin tak deliver nahi hua. {SUPPORT} pe screenshot bhejo.",
+            menu_kb(msg.from_user.id))
 
 # -------------------------- SEND FLOW -------------------------------
 @router.callback_query(F.data=="send")
@@ -1111,6 +1172,7 @@ async def s_count(msg: Message, state: FSMContext):
     if n < MIN_SMS or n > MAX_SMS:
         await safe_answer(msg, f"{e('warn')} {MIN_SMS} se {MAX_SMS} ke beech chuno"); return
     await state.update_data(count=n)
+    await state.set_state(Sms.confirm)          # <-- THE FIX: state must match cb_go
     d = await state.get_data()
     u = await get_user(msg.from_user.id)
     cost = cost_of(n)
@@ -1132,6 +1194,12 @@ async def cb_go(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await cb.answer("⏳ Already running", show_alert=True); return
     if not d.get("number") or not d.get("count"):
         await cb.answer("❌ Data gaya, dobara bhej", show_alert=True); return
+
+    u = await get_user(uid)
+    cost = cost_of(int(d["count"]))
+    if u["credits"] < cost:
+        await cb.answer(f"❌ Chahiye {cost} credit, hai {u['credits']}", show_alert=True); return
+
     job = Job(id=jid(), uid=uid, phone=d["number"],
               text=d.get("message") or "Hello", chat=cb.message.chat.id,
               want=int(d["count"]))
@@ -1142,6 +1210,11 @@ async def cb_go(cb: CallbackQuery, state: FSMContext, bot: Bot):
                                f"{e('sms')} Qty <b>{job.want}</b>\n"
                                f"{e('users')} Position {QUEUE.qsize()}", back_kb())
     await cb.answer("🚀")
+
+@router.callback_query(F.data=="go")
+async def cb_go_stale(cb: CallbackQuery):
+    """Catches BLAST NOW pressed after the FSM state is gone (old messages)."""
+    await cb.answer("⚠️ Purana button hai — START BLAST se dobara banao", show_alert=True)
 
 @router.callback_query(F.data.startswith("stop:"))
 async def cb_stop(cb: CallbackQuery):
@@ -1237,9 +1310,11 @@ async def a_bc_do(msg: Message, state: FSMContext):
     await msg.answer(f"{e('ok')} OK {ok} · {e('cross')} Fail {bad}")
     await log_admin(msg.from_user.id, "broadcast", f"{ok}/{bad}")
 
-async def _cred(cb, state, sign):
-    await state.set_state(Adm.credits); await state.update_data(sign=sign)
-    await safe_edit(cb.message, f"{e('plus') if sign>0 else e('minus')} Format: <code>id amount</code>")
+async def _cred(cb, state, sign, uid=None):
+    await state.set_state(Adm.credits)
+    await state.update_data(sign=sign, uid=uid)
+    fmt = f"Amount bhejo (<code>{uid}</code>)" if uid else "Format: <code>id amount</code>"
+    await safe_edit(cb.message, f"{e('plus') if sign>0 else e('minus')} {fmt}")
     await cb.answer()
 
 @admin_router.callback_query(F.data=="a:give")
@@ -1248,11 +1323,28 @@ async def a_give(cb: CallbackQuery, state: FSMContext): await _cred(cb, state, 1
 @admin_router.callback_query(F.data=="a:take")
 async def a_take(cb: CallbackQuery, state: FSMContext): await _cred(cb, state, -1)
 
+@admin_router.callback_query(F.data.startswith("pg:"))
+async def a_pay_give(cb: CallbackQuery, state: FSMContext):
+    """One-tap credit form from a payment proof message."""
+    if not is_admin(cb.from_user.id):
+        await cb.answer("❌", show_alert=True); return
+    try: uid = int(cb.data.split(":")[1])
+    except Exception: await cb.answer("❌", show_alert=True); return
+    await _cred(cb, state, 1, uid)
+
 @admin_router.message(Adm.credits, F.text)
 async def a_cred_do(msg: Message, state: FSMContext, bot: Bot):
-    try: uid, amt = map(int, msg.text.split())
-    except Exception: await safe_answer(msg, f"{e('cross')} id amount"); return
-    d = await state.get_data(); await state.clear(); amt *= d["sign"]
+    d = await state.get_data()
+    pre = d.get("uid")
+    parts = msg.text.split()
+    try:
+        if pre and len(parts) == 1:
+            uid, amt = int(pre), int(parts[0])
+        else:
+            uid, amt = map(int, parts[:2])
+    except Exception:
+        await safe_answer(msg, f"{e('cross')} {'amount' if pre else 'id amount'}"); return
+    await state.clear(); amt *= d["sign"]
     await add_credits(uid, amt)
     await safe_answer(msg, f"{e('ok')} {amt:+d} → <code>{uid}</code>")
     try: await bot.send_message(uid, f"{e('money')} Balance {amt:+d}")
