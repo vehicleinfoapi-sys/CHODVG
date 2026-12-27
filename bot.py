@@ -1,7 +1,8 @@
 # =====================================================================
-#  SMS BLASTER ULTRA  —  Venice build v2 (ANIMATED / MULTI-USER)
-#  pip install aiogram aiosqlite aiohttp
+#  SMS BLASTER ULTRA  —  Venice build v3 (ANIMATED / MULTI-USER)
+#  Requires:  pip install -U "aiogram>=3.34" aiosqlite aiohttp
 #  Optional speed boost:  pip install aiodns
+#  Colored buttons + premium button icons need Bot API 9.4 (aiogram 3.34+)
 # =====================================================================
 import asyncio, aiohttp, time, math, os, re, random, string, csv, io, logging, html, json
 from dataclasses import dataclass, field
@@ -71,11 +72,36 @@ PE = {
     "lock":("5447453226497736261","🔒"), "info":("5445337592788758850","ℹ️"),
     "back":("5447203601212931176","◀️"), "warn":("5447644880824181073","⚠️"),
     "skull":("5445344167299252587","💀"), "dice":("5449683594425410236","🎲"),
+    "check":("5368324170671202286","✔️"), "stop":("5445267413430206388","🛑"),
+    "plus":("5445353826449077821","➕"), "minus":("5445267413430206388","➖"),
+    "search":("5445337592788758850","🔍"), "page":("5445146408153806221","📄"),
+    "trash":("5445267413430206388","🗑"), "ban":("5445344167299252587","🚫"),
+    "export":("5445146408153806221","📤"), "scan":("5444934675522246981","🔁"),
 }
 
-def e(k): 
+def e(k):
     i, c = PE[k]
     return f'<tg-emoji emoji-id="{i}">{c}</tg-emoji>'
+
+# ================= COLOURED / ICONED BUTTON BUILDER =================
+def btn(text, cb=None, url=None, style=None, icon=None):
+    """Inline button with color style + premium emoji icon.
+    Gracefully degrades on older aiogram versions."""
+    kw = {}
+    if cb is not None:
+        kw["callback_data"] = cb
+    if url is not None:
+        kw["url"] = url
+    if style:
+        kw["style"] = style
+    if icon:
+        kw["icon_custom_emoji_id"] = PE[icon][0]
+    try:
+        return InlineKeyboardButton(text=text, **kw)
+    except TypeError:
+        kw.pop("style", None)
+        kw.pop("icon_custom_emoji_id", None)
+        return InlineKeyboardButton(text=text, **kw)
 
 # ===================== ANIMATION PRIMITIVES =========================
 SPIN   = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -660,7 +686,7 @@ class Anim:
 
     def kb(self):
         return InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="🛑 STOP", callback_data=f"stop:{self.job.id}")]])
+            btn("STOP", cb=f"stop:{self.job.id}", style="danger", icon="stop")]])
 
     async def run(self):
         while not self.stop:
@@ -716,7 +742,6 @@ async def run_job(bot: Bot, job: Job):
         order = list(live)
         idx = {n: 0 for n in order}
         active = list(order)
-        asem = asyncio.Semaphore(45)
 
         async def fire(n):
             path, ids = live[n]
@@ -782,24 +807,25 @@ class Sms(StatesGroup):
     number = State(); message = State(); confirm = State()
 class Adm(StatesGroup):
     bc = State(); credits = State(); panel_add = State(); panel_del = State()
-    force_add = State(); setv = State(); redeem = State(); find = State()
+    force_add = State(); force_del = State(); setv = State(); redeem = State(); find = State()
 
 def is_admin(u): return u in ADMIN_IDS
 
 def back_kb(t="home"):
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="◀️ Back", callback_data=t)]])
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        btn("Back", cb=t, style="primary", icon="back")]])
 
 def menu_kb(uid):
     kb = [
-        [InlineKeyboardButton(text="🚀 START BLAST", callback_data="send")],
-        [InlineKeyboardButton(text="💰 BUY CREDIT", callback_data="buy"),
-         InlineKeyboardButton(text="🎁 REFER & EARN", callback_data="ref")],
-        [InlineKeyboardButton(text="📊 MY STATS", callback_data="mystats"),
-         InlineKeyboardButton(text="📡 LIVE LOAD", callback_data="load")],
-        [InlineKeyboardButton(text="ℹ️ HELP", callback_data="help")],
+        [btn("START BLAST", cb="send", style="success", icon="rocket")],
+        [btn("BUY CREDIT", cb="buy", style="primary", icon="money"),
+         btn("REFER & EARN", cb="ref", style="primary", icon="gift")],
+        [btn("MY STATS", cb="mystats", style="primary", icon="chart"),
+         btn("LIVE LOAD", cb="load", style="primary", icon="panel")],
+        [btn("HELP", cb="help", style="primary", icon="info")],
     ]
     if is_admin(uid):
-        kb.append([InlineKeyboardButton(text="👑 ADMIN PANEL", callback_data="adm")])
+        kb.append([btn("ADMIN PANEL", cb="adm", style="danger", icon="crown")])
     return InlineKeyboardMarkup(inline_keyboard=kb)
 
 def home_text(u):
@@ -822,7 +848,7 @@ async def need_join(bot, uid):
 @router.message(CommandStart())
 async def start(msg: Message, bot: Bot):
     uid = msg.from_user.id
-    args = msg.text.split(maxsplit=1)
+    args = (msg.text or "").split(maxsplit=1)
     ref = int(args[1]) if len(args)>1 and args[1].isdigit() else 0
     u = await get_user(uid)
     await x("UPDATE users SET name=?, username=? WHERE id=?",
@@ -841,8 +867,8 @@ async def start(msg: Message, bot: Bot):
         await msg.answer(f"{e('cross')} Banned. {SUPPORT}"); return
     miss = await need_join(bot, uid)
     if miss:
-        kb = [[InlineKeyboardButton(text=f"📢 {m['title']}", url=m["invite"])] for m in miss]
-        kb.append([InlineKeyboardButton(text="✅ JOINED", callback_data="checkjoin")])
+        kb = [[btn(f"JOIN {m['title']}", url=m["invite"], style="primary", icon="bell")] for m in miss]
+        kb.append([btn("JOINED", cb="checkjoin", style="success", icon="ok")])
         await msg.answer(f"{e('lock')} <b>Pehle join karo</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
         return
     # animated welcome
@@ -873,15 +899,17 @@ async def cb_help(cb: CallbackQuery):
         f"3️⃣ Bot {len(PANEL_BY_NAME)} panels pe parallel blast karega\n\n"
         f"{e('money')} 1 credit = {SMS_PER_CREDIT} SMS\n{e('gift')} Refer = {REFER_REWARD}c\n"
         f"{e('clock')} Cooldown {COOLDOWN}s\n{e('warn')} DND numbers pe SMS na aaye to normal\n"
-        f"Support {SUPPORT}", reply_markup=back_kb())
+        f"{e('bell')} Support {SUPPORT}", reply_markup=back_kb())
     await cb.answer()
 
 @router.callback_query(F.data=="load")
 async def cb_load(cb: CallbackQuery):
     run = [j for j in JOBS.values() if j.stage=="run"]
-    txt = f"{e('chart')} <b>LIVE LOAD</b>\n{hb(5)}\nRunning jobs <b>{len(run)}</b>/{WORKERS}\nQueued <b>{QUEUE.qsize()}</b>\n"
+    txt = (f"{e('chart')} <b>LIVE LOAD</b>\n{hb(5)}\n"
+           f"{e('users')} Running jobs <b>{len(run)}</b>/{WORKERS}\n"
+           f"{e('clock')} Queued <b>{QUEUE.qsize()}</b>\n")
     for j in run[:6]:
-        txt += f"\n▸ <code>{j.id}</code> {j.sent} sent · {j.panels_done}/{j.panels_total}"
+        txt += f"\n{e('rocket')} <code>{j.id}</code> {j.sent} sent · {j.panels_done}/{j.panels_total}"
     await cb.message.edit_text(txt, reply_markup=back_kb())
     await cb.answer()
 
@@ -890,8 +918,8 @@ async def cb_ms(cb: CallbackQuery):
     u = await get_user(cb.from_user.id)
     await cb.message.edit_text(
         f"{e('chart')} <b>MY STATS</b>\n{hb(7)}\n"
-        f"Credits <b>{u['credits']}</b>\nSMS <b>{u['total_sms']}</b>\n"
-        f"Spent <b>{u['total_spent']}</b>\nRefs <b>{u['ref_count']}</b>",
+        f"{e('money')} Credits <b>{u['credits']}</b>\n{e('sms')} SMS <b>{u['total_sms']}</b>\n"
+        f"{e('fire')} Spent <b>{u['total_spent']}</b>\n{e('users')} Refs <b>{u['ref_count']}</b>",
         reply_markup=back_kb())
     await cb.answer()
 
@@ -900,23 +928,23 @@ async def cb_ref(cb: CallbackQuery, bot: Bot):
     me = await bot.get_me(); u = await get_user(cb.from_user.id)
     await cb.message.edit_text(
         f"{e('gift')} <b>REFER & EARN</b>\n{hb(9)}\n"
-        f"Har join pe <b>{REFER_REWARD} credits</b>\n\nCount <b>{u['ref_count']}</b>\n\n"
-        f"<code>https://t.me/{me.username}?start={cb.from_user.id}</code>",
+        f"Har join pe <b>{REFER_REWARD} credits</b>\n\n{e('users')} Count <b>{u['ref_count']}</b>\n\n"
+        f"{e('bolt')} <code>https://t.me/{me.username}?start={cb.from_user.id}</code>",
         reply_markup=back_kb())
     await cb.answer()
 
 @router.callback_query(F.data=="buy")
 async def cb_buy(cb: CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📤 PAYMENT DONE", callback_data="paid")],
-        [InlineKeyboardButton(text="◀️ Back", callback_data="home")]])
+        [btn("PAYMENT DONE", cb="paid", style="success", icon="ok")],
+        [btn("Back", cb="home", style="primary", icon="back")]])
     await cb.message.edit_text(await setting("payment", DEFAULT_PAYMENT), reply_markup=kb)
     await cb.answer()
 
 @router.callback_query(F.data=="paid")
 async def cb_paid(cb: CallbackQuery, bot: Bot):
-    t = (f"{e('money')} <b>PAYMENT REQUEST</b>\n{cb.from_user.full_name}\n"
-         f"<code>{cb.from_user.id}</code> @{cb.from_user.username or '-'}")
+    t = (f"{e('money')} <b>PAYMENT REQUEST</b>\n{e('users')} {cb.from_user.full_name}\n"
+         f"{e('info')} <code>{cb.from_user.id}</code> @{cb.from_user.username or '-'}")
     for a in ADMIN_IDS:
         try: await bot.send_message(a, t)
         except Exception: pass
@@ -936,22 +964,24 @@ async def cb_send(cb: CallbackQuery, state: FSMContext):
     await cb.message.edit_text(f"{e('sms')} <b>10 digit number bhejo</b>", reply_markup=back_kb())
     await cb.answer()
 
-@router.message(Sms.number)
+@router.message(Sms.number, F.text)
 async def s_num(msg: Message, state: FSMContext):
     d = "".join(c for c in msg.text if c.isdigit())
-    if len(d) < 10: await msg.answer(f"{e('cross')} 10 digit chahiye"); return
+    if len(d) < 10:
+        await msg.answer(f"{e('cross')} 10 digit chahiye"); return
     await state.update_data(number=d[-10:]); await state.set_state(Sms.message)
     await msg.answer(f"{e('sms')} <b>Message likho</b> (default: Hello)")
 
-@router.message(Sms.message)
+@router.message(Sms.message, F.text)
 async def s_msg(msg: Message, state: FSMContext):
     await state.update_data(message=msg.text[:300] or "Hello")
     d = await state.get_data(); await state.set_state(Sms.confirm)
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🔥 BLAST NOW", callback_data="go")],
-        [InlineKeyboardButton(text="❌ Cancel", callback_data="home")]])
+        [btn("BLAST NOW", cb="go", style="success", icon="fire")],
+        [btn("Cancel", cb="home", style="danger", icon="cross")]])
     await msg.answer(f"{e('info')} <b>CONFIRM</b>\n{hb(11)}\n"
-                     f"Number <code>{d['number']}</code>\nMsg {html.escape(d['message'])}",
+                     f"{e('sms')} Number <code>{d.get('number','')}</code>\n"
+                     f"{e('page')} Msg {html.escape(d.get('message',''))}",
                      reply_markup=kb)
 
 @router.callback_query(F.data=="go", Sms.confirm)
@@ -960,7 +990,9 @@ async def cb_go(cb: CallbackQuery, state: FSMContext, bot: Bot):
     uid = cb.from_user.id
     if USER_JOB.get(uid):
         await cb.answer("⏳ Already running", show_alert=True); return
-    job = Job(id=jid(), uid=uid, phone=d["number"], text=d["message"], chat=cb.message.chat.id)
+    if not d.get("number"):
+        await cb.answer("❌ Data gaya, dobara bhej", show_alert=True); return
+    job = Job(id=jid(), uid=uid, phone=d["number"], text=d.get("message") or "Hello", chat=cb.message.chat.id)
     job.status_msg = await bot.send_message(uid, f"{SPIN[0]} <b>QUEUE...</b>")
     JOBS[job.id] = job; USER_JOB[uid] = job.id
     await QUEUE.put(job)
@@ -980,33 +1012,36 @@ async def cb_stop(cb: CallbackQuery):
 # ============================ ADMIN =================================
 def adm_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📊 Dashboard", callback_data="a:dash"),
-         InlineKeyboardButton(text="📡 Jobs", callback_data="a:jobs")],
-        [InlineKeyboardButton(text="📣 Broadcast", callback_data="a:bc"),
-         InlineKeyboardButton(text="🎟 Redeem Gen", callback_data="a:redeem")],
-        [InlineKeyboardButton(text="➕ Give", callback_data="a:give"),
-         InlineKeyboardButton(text="➖ Take", callback_data="a:take")],
-        [InlineKeyboardButton(text="🔍 Find", callback_data="a:find"),
-         InlineKeyboardButton(text="📄 Users", callback_data="a:users")],
-        [InlineKeyboardButton(text="🚫 Ban", callback_data="a:ban"),
-         InlineKeyboardButton(text="✅ Unban", callback_data="a:unban")],
-        [InlineKeyboardButton(text="🗄 Panels", callback_data="a:panels"),
-         InlineKeyboardButton(text="🔁 Check", callback_data="a:check")],
-        [InlineKeyboardButton(text="📢 Force Join", callback_data="a:force"),
-         InlineKeyboardButton(text="⚙️ Settings", callback_data="a:set")],
-        [InlineKeyboardButton(text="📜 Logs", callback_data="a:logs"),
-         InlineKeyboardButton(text="📤 Export", callback_data="a:export")],
-        [InlineKeyboardButton(text="◀️ Home", callback_data="home")]])
+        [btn("Dashboard", cb="a:dash", style="primary", icon="chart"),
+         btn("Jobs", cb="a:jobs", style="primary", icon="rocket")],
+        [btn("Broadcast", cb="a:bc", style="primary", icon="bell"),
+         btn("Redeem Gen", cb="a:redeem", style="primary", icon="dice")],
+        [btn("Give", cb="a:give", style="success", icon="plus"),
+         btn("Take", cb="a:take", style="danger", icon="minus")],
+        [btn("Find", cb="a:find", style="primary", icon="search"),
+         btn("Users", cb="a:users", style="primary", icon="users")],
+        [btn("Ban", cb="a:ban", style="danger", icon="ban"),
+         btn("Unban", cb="a:unban", style="success", icon="ok")],
+        [btn("Panels", cb="a:panels", style="primary", icon="panel"),
+         btn("Check", cb="a:check", style="primary", icon="scan")],
+        [btn("Force Join", cb="a:force", style="primary", icon="lock"),
+         btn("Settings", cb="a:set", style="primary", icon="gear")],
+        [btn("Logs", cb="a:logs", style="primary", icon="page"),
+         btn("Export", cb="a:export", style="success", icon="export")],
+        [btn("Home", cb="home", style="primary", icon="back")]])
 
 @admin_router.callback_query(F.data=="adm")
 async def a_home(cb: CallbackQuery):
-    if not is_admin(cb.from_user.id): await cb.answer("❌", show_alert=True); return
+    if not is_admin(cb.from_user.id):
+        await cb.answer("❌", show_alert=True); return
     await cb.message.edit_text(f"{e('crown')} <b>ADMIN PANEL</b>\n{hb(0)}", reply_markup=adm_kb())
     await cb.answer()
 
 @admin_router.callback_query(F.data=="a:dash")
 async def a_dash(cb: CallbackQuery):
-    msg = cb.message; await cb.answer()
+    msg = cb.message
+    try: await cb.answer()
+    except Exception: pass
     for i in range(10):
         tot = (await q1("SELECT COUNT(*) c FROM users"))["c"]
         act = (await q1("SELECT COUNT(*) c FROM users WHERE last_blast>?",(time.time()-86400,)))["c"]
@@ -1017,49 +1052,53 @@ async def a_dash(cb: CallbackQuery):
         try:
             await msg.edit_text(
                 f"{ORBIT[i%len(ORBIT)]} <b>LIVE DASHBOARD</b>\n{hb(i)}\n"
-                f"Users <b>{tot}</b> · 24h <b>{act}</b>\n"
-                f"Credits <b>{cr}</b> · SMS <b>{sms}</b>\n"
-                f"Panels <b>{pn}</b> · Jobs <b>{run}</b>/{WORKERS}\n"
-                f"Queue <b>{QUEUE.qsize()}</b> · Mem {PULSE[i%len(PULSE)]}",
+                f"{e('users')} Users <b>{tot}</b> · 24h <b>{act}</b>\n"
+                f"{e('money')} Credits <b>{cr}</b> · SMS <b>{sms}</b>\n"
+                f"{e('panel')} Panels <b>{pn}</b> · Jobs <b>{run}</b>/{WORKERS}\n"
+                f"{e('clock')} Queue <b>{QUEUE.qsize()}</b> · {PULSE[i%len(PULSE)]}",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="🔄 Refresh", callback_data="a:dash")],
-                    [InlineKeyboardButton(text="◀️ Back", callback_data="adm")]]))
+                    [btn("Refresh", cb="a:dash", style="primary", icon="scan")],
+                    [btn("Back", cb="adm", style="primary", icon="back")]]))
         except Exception: pass
         await asyncio.sleep(2)
-    await cb.answer()
 
 @admin_router.callback_query(F.data=="a:jobs")
 async def a_jobs(cb: CallbackQuery):
     if not JOBS:
-        await cb.message.edit_text("Koi active job nahi", reply_markup=back_kb("adm")); await cb.answer(); return
+        await cb.message.edit_text(f"{e('info')} Koi active job nahi", reply_markup=back_kb("adm"))
+        await cb.answer(); return
     kb, txt = [], f"{e('rocket')} <b>ACTIVE JOBS</b>\n{hb(4)}\n"
     for j in list(JOBS.values())[:10]:
-        txt += f"\n▸ <code>{j.id}</code> u:{j.uid} {j.stage} {j.sent}\n"
-        kb.append([InlineKeyboardButton(text=f"🛑 {j.id}", callback_data=f"stop:{j.id}")])
-    kb.append([InlineKeyboardButton(text="◀️ Back", callback_data="adm")])
+        txt += f"\n{e('sms')} <code>{j.id}</code> u:{j.uid} {j.stage} {j.sent}"
+        kb.append([btn(f"STOP {j.id}", cb=f"stop:{j.id}", style="danger", icon="stop")])
+    kb.append([btn("Back", cb="adm", style="primary", icon="back")])
     await cb.message.edit_text(txt, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
     await cb.answer()
 
 @admin_router.callback_query(F.data=="a:bc")
 async def a_bc(cb: CallbackQuery, state: FSMContext):
-    await state.set_state(Adm.bc); await cb.message.edit_text("📣 Broadcast bhejo"); await cb.answer()
+    await state.set_state(Adm.bc)
+    await cb.message.edit_text(f"{e('bell')} <b>Broadcast bhejo</b>")
+    await cb.answer()
 
 @admin_router.message(Adm.bc)
 async def a_bc_do(msg: Message, state: FSMContext):
     await state.clear()
     us = await q("SELECT id FROM users WHERE banned=0")
-    await msg.answer(f"⏳ {len(us)} users...")
+    await msg.answer(f"{e('clock')} {len(us)} users...")
     ok = bad = 0
     for r in us:
         try: await msg.copy_to(r["id"]); ok += 1
         except Exception: bad += 1
         await asyncio.sleep(0.035)
-    await msg.answer(f"{e('ok')} OK {ok} · Fail {bad}")
+    await msg.answer(f"{e('ok')} OK {ok} · {e('cross')} Fail {bad}")
     await log_admin(msg.from_user.id, "broadcast", f"{ok}/{bad}")
 
 async def _cred(cb, state, sign):
     await state.set_state(Adm.credits); await state.update_data(sign=sign)
-    await cb.message.edit_text(f"{'➕' if sign>0 else '➖'} Format: <code>id amount</code>"); await cb.answer()
+    await cb.message.edit_text(
+        f"{e('plus') if sign>0 else e('minus')} Format: <code>id amount</code>")
+    await cb.answer()
 
 @admin_router.callback_query(F.data=="a:give")
 async def a_give(cb: CallbackQuery, state: FSMContext): await _cred(cb, state, 1)
@@ -1067,10 +1106,10 @@ async def a_give(cb: CallbackQuery, state: FSMContext): await _cred(cb, state, 1
 @admin_router.callback_query(F.data=="a:take")
 async def a_take(cb: CallbackQuery, state: FSMContext): await _cred(cb, state, -1)
 
-@admin_router.message(Adm.credits)
+@admin_router.message(Adm.credits, F.text)
 async def a_cred_do(msg: Message, state: FSMContext, bot: Bot):
     try: uid, amt = map(int, msg.text.split())
-    except Exception: await msg.answer("❌ id amount"); return
+    except Exception: await msg.answer(f"{e('cross')} id amount"); return
     d = await state.get_data(); await state.clear(); amt *= d["sign"]
     await add_credits(uid, amt)
     await msg.answer(f"{e('ok')} {amt:+d} → <code>{uid}</code>")
@@ -1080,7 +1119,9 @@ async def a_cred_do(msg: Message, state: FSMContext, bot: Bot):
 
 @admin_router.callback_query(F.data=="a:find")
 async def a_find(cb: CallbackQuery, state: FSMContext):
-    await state.set_state(Adm.find); await cb.message.edit_text("🔍 ID bhejo"); await cb.answer()
+    await state.set_state(Adm.find)
+    await cb.message.edit_text(f"{e('search')} <b>ID bhejo</b>")
+    await cb.answer()
 
 @admin_router.message(Adm.find, F.text.regexp(r"^\d+$"))
 async def a_find_do(msg: Message, state: FSMContext):
@@ -1092,19 +1133,20 @@ async def a_find_do(msg: Message, state: FSMContext):
         await msg.answer(f"{e('ok')} {'Banned' if d['ban'] else 'Unbanned'}"); return
     await state.clear()
     u = await q1("SELECT * FROM users WHERE id=?",(uid,))
-    if not u: await msg.answer("❌"); return
-    await msg.answer(f"<code>{u['id']}</code> {html.escape(u['name'] or '')}\n"
-                     f"c:{u['credits']} sms:{u['total_sms']} ref:{u['ref_count']} ban:{u['banned']}")
+    if not u: await msg.answer(f"{e('cross')} Nahi mila"); return
+    await msg.answer(f"{e('users')} <code>{u['id']}</code> {html.escape(u['name'] or '')}\n"
+                     f"{e('money')} c:{u['credits']} · {e('sms')} sms:{u['total_sms']}\n"
+                     f"{e('gift')} ref:{u['ref_count']} · {e('ban')} ban:{u['banned']}")
 
 @admin_router.callback_query(F.data.in_({"a:ban","a:unban"}))
 async def a_ban(cb: CallbackQuery, state: FSMContext):
     await state.set_state(Adm.find); await state.update_data(ban=1 if cb.data=="a:ban" else 0)
-    await cb.message.edit_text("ID bhejo"); await cb.answer()
+    await cb.message.edit_text(f"{e('ban')} <b>ID bhejo</b>"); await cb.answer()
 
 @admin_router.callback_query(F.data=="a:users")
 async def a_users(cb: CallbackQuery):
     rows = await q("SELECT id,name,credits FROM users ORDER BY id DESC LIMIT 25")
-    t = "\n".join(f"<code>{r['id']}</code> {r['credits']}c {html.escape((r['name'] or '')[:16])}" for r in rows)
+    t = "\n".join(f"{e('users')} <code>{r['id']}</code> {r['credits']}c {html.escape((r['name'] or '')[:16])}" for r in rows)
     await cb.message.edit_text(f"{e('users')} <b>Last 25</b>\n{t}", reply_markup=back_kb("adm"))
     await cb.answer()
 
@@ -1113,20 +1155,22 @@ async def a_panels(cb: CallbackQuery):
     rows = await q("SELECT name,active,ok,fail FROM panels ORDER BY active DESC, ok DESC LIMIT 25")
     t = "\n".join(f"{'🟢' if r['active'] else '🔴'} {r['name']} {r['ok']}/{r['fail']}" for r in rows)
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="➕ Add", callback_data="a:padd"),
-         InlineKeyboardButton(text="🗑 Del", callback_data="a:pdel")],
-        [InlineKeyboardButton(text="◀️ Back", callback_data="adm")]])
+        [btn("Add", cb="a:padd", style="success", icon="plus"),
+         btn("Del", cb="a:pdel", style="danger", icon="trash")],
+        [btn("Back", cb="adm", style="primary", icon="back")]])
     await cb.message.edit_text(f"{e('panel')} <b>PANELS</b> ({len(PANEL_BY_NAME)} live)\n{t}", reply_markup=kb)
     await cb.answer()
 
 @admin_router.callback_query(F.data=="a:padd")
 async def a_padd(cb: CallbackQuery, state: FSMContext):
-    await state.set_state(Adm.panel_add); await cb.message.edit_text("Format: <code>name url [key]</code>"); await cb.answer()
+    await state.set_state(Adm.panel_add)
+    await cb.message.edit_text(f"{e('plus')} Format: <code>name url [key]</code>")
+    await cb.answer()
 
-@admin_router.message(Adm.panel_add)
+@admin_router.message(Adm.panel_add, F.text)
 async def a_padd_do(msg: Message, state: FSMContext):
     p = msg.text.split()
-    if len(p) < 2: await msg.answer("❌"); return
+    if len(p) < 2: await msg.answer(f"{e('cross')}"); return
     await state.clear()
     n, u = p[0], p[1].rstrip("/"); k = p[2] if len(p)>2 else ""
     await x("INSERT OR REPLACE INTO panels(name,url,key,active) VALUES(?,?,?,1)",(n,u,k))
@@ -1135,9 +1179,11 @@ async def a_padd_do(msg: Message, state: FSMContext):
 
 @admin_router.callback_query(F.data=="a:pdel")
 async def a_pdel(cb: CallbackQuery, state: FSMContext):
-    await state.set_state(Adm.panel_del); await cb.message.edit_text("name bhejo"); await cb.answer()
+    await state.set_state(Adm.panel_del)
+    await cb.message.edit_text(f"{e('trash')} name bhejo")
+    await cb.answer()
 
-@admin_router.message(Adm.panel_del)
+@admin_router.message(Adm.panel_del, F.text)
 async def a_pdel_do(msg: Message, state: FSMContext):
     await state.clear(); n = msg.text.strip()
     await x("DELETE FROM panels WHERE name=?",(n,)); PANEL_BY_NAME.pop(n,None); ENG.cache.pop(n,None)
@@ -1145,7 +1191,8 @@ async def a_pdel_do(msg: Message, state: FSMContext):
 
 @admin_router.callback_query(F.data=="a:check")
 async def a_check(cb: CallbackQuery):
-    await cb.answer("Checking"); await cb.message.edit_text(f"{SPIN[0]} Scanning all panels...")
+    await cb.answer("Checking")
+    await cb.message.edit_text(f"{SPIN[0]} {e('scan')} Scanning all panels...")
     ENG.cache.clear()
     live = 0
     async def one(n):
@@ -1154,78 +1201,88 @@ async def a_check(cb: CallbackQuery):
         if ids: live += 1
         else: await x("UPDATE panels SET active=0 WHERE name=?",(n,))
     await asyncio.gather(*(one(n) for n in list(PANEL_BY_NAME)))
-    await cb.message.edit_text(f"{e('ok')} Live {live} · Dead {len(PANEL_BY_NAME)-live}", reply_markup=back_kb("adm"))
+    await cb.message.edit_text(f"{e('ok')} Live {live} · {e('cross')} Dead {len(PANEL_BY_NAME)-live}",
+                               reply_markup=back_kb("adm"))
 
 @admin_router.callback_query(F.data=="a:force")
 async def a_force(cb: CallbackQuery):
     rows = await q("SELECT * FROM force")
-    t = "\n".join(f"• {r['title']} <code>{r['chat_id']}</code>" for r in rows) or "Khali"
+    t = "\n".join(f"{e('lock')} {r['title']} <code>{r['chat_id']}</code>" for r in rows) or f"{e('info')} Khali"
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="➕ Add", callback_data="a:fadd"),
-         InlineKeyboardButton(text="🗑 Del", callback_data="a:fdadd")],
-        [InlineKeyboardButton(text="◀️ Back", callback_data="adm")]])
-    await cb.message.edit_text(f"{e('lock')} <b>FORCE JOIN</b>\n{t}", reply_markup=kb); await cb.answer()
+        [btn("Add", cb="a:fadd", style="success", icon="plus"),
+         btn("Del", cb="a:fdadd", style="danger", icon="trash")],
+        [btn("Back", cb="adm", style="primary", icon="back")]])
+    await cb.message.edit_text(f"{e('lock')} <b>FORCE JOIN</b>\n{t}", reply_markup=kb)
+    await cb.answer()
 
 @admin_router.callback_query(F.data=="a:fadd")
 async def a_fadd(cb: CallbackQuery, state: FSMContext):
     await state.set_state(Adm.force_add)
-    await cb.message.edit_text("<code>chat_id title invite</code>"); await cb.answer()
+    await cb.message.edit_text(f"{e('plus')} <code>chat_id title invite</code>")
+    await cb.answer()
 
-@admin_router.message(Adm.force_add)
+@admin_router.message(Adm.force_add, F.text)
 async def a_fadd_do(msg: Message, state: FSMContext):
     p = msg.text.split(maxsplit=2)
-    if len(p) < 3: await msg.answer("❌"); return
+    if len(p) < 3: await msg.answer(f"{e('cross')}"); return
     await state.clear()
     await x("INSERT OR REPLACE INTO force(chat_id,title,invite) VALUES(?,?,?)",(p[0],p[1],p[2]))
     await msg.answer(f"{e('ok')} Added")
 
 @admin_router.callback_query(F.data=="a:fdadd")
 async def a_fdadd(cb: CallbackQuery, state: FSMContext):
-    await state.set_state(Adm.force_add); await state.update_data(del=1)
-    await cb.message.edit_text("chat_id bhejo"); await cb.answer()
+    await state.set_state(Adm.force_del)   # own state, no 'del' kwarg needed
+    await cb.message.edit_text(f"{e('trash')} <b>chat_id bhejo</b>")
+    await cb.answer()
 
-@admin_router.message(Adm.force_add, F.text.regexp(r"^-?\d+$"))
+@admin_router.message(Adm.force_del, F.text)
 async def a_fdadd_do(msg: Message, state: FSMContext):
-    await state.clear(); await x("DELETE FROM force WHERE chat_id=?",(msg.text.strip(),))
+    await state.clear()
+    await x("DELETE FROM force WHERE chat_id=?", (msg.text.strip(),))
     await msg.answer(f"{e('ok')} Removed")
 
 @admin_router.callback_query(F.data=="a:set")
 async def a_set(cb: CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💳 Payment Text", callback_data="a:setpay")],
-        [InlineKeyboardButton(text="◀️ Back", callback_data="adm")]])
-    await cb.message.edit_text(f"{e('gear')} <b>SETTINGS</b>", reply_markup=kb); await cb.answer()
+        [btn("Payment Text", cb="a:setpay", style="primary", icon="money")],
+        [btn("Back", cb="adm", style="primary", icon="back")]])
+    await cb.message.edit_text(f"{e('gear')} <b>SETTINGS</b>", reply_markup=kb)
+    await cb.answer()
 
 @admin_router.callback_query(F.data=="a:setpay")
 async def a_setpay(cb: CallbackQuery, state: FSMContext):
     await state.set_state(Adm.setv); await state.update_data(k="payment")
-    await cb.message.edit_text("Naya text bhejo"); await cb.answer()
+    await cb.message.edit_text(f"{e('money')} Naya text bhejo")
+    await cb.answer()
 
 @admin_router.message(Adm.setv)
 async def a_setv_do(msg: Message, state: FSMContext):
     d = await state.get_data(); await state.clear()
-    await set_setting(d["k"], msg.html_text or msg.text); await msg.answer(f"{e('ok')} Saved")
+    await set_setting(d["k"], msg.html_text or msg.text or "")
+    await msg.answer(f"{e('ok')} Saved")
 
 @admin_router.callback_query(F.data=="a:redeem")
 async def a_redeem(cb: CallbackQuery, state: FSMContext):
-    await state.set_state(Adm.redeem); await cb.message.edit_text("<code>credits count</code>"); await cb.answer()
+    await state.set_state(Adm.redeem)
+    await cb.message.edit_text(f"{e('dice')} <code>credits count</code>")
+    await cb.answer()
 
-@admin_router.message(Adm.redeem)
+@admin_router.message(Adm.redeem, F.text)
 async def a_redeem_do(msg: Message, state: FSMContext):
     try: cr, n = map(int, msg.text.split())
-    except Exception: await msg.answer("❌"); return
+    except Exception: await msg.answer(f"{e('cross')}"); return
     await state.clear(); out = []
     for _ in range(min(n,100)):
         c = "".join(random.choices(string.ascii_uppercase+string.digits,k=10))
         await x("INSERT OR IGNORE INTO redeem(code,credits) VALUES(?,?)",(c,cr)); out.append(c)
-    await msg.answer("🎟\n" + "\n".join(f"<code>{c}</code>" for c in out))
+    await msg.answer(f"{e('gift')}\n" + "\n".join(f"<code>{c}</code>" for c in out))
 
 @router.message(Command("redeem"))
 async def u_redeem(msg: Message):
-    p = msg.text.split(maxsplit=1)
-    if len(p) < 2: await msg.answer("/redeem CODE"); return
+    p = (msg.text or "").split(maxsplit=1)
+    if len(p) < 2: await msg.answer(f"{e('info')} /redeem CODE"); return
     r = await q1("SELECT * FROM redeem WHERE code=?",(p[1].strip().upper(),))
-    if not r or r["used_by"]: await msg.answer("❌ Invalid"); return
+    if not r or r["used_by"]: await msg.answer(f"{e('cross')} Invalid"); return
     await x("UPDATE redeem SET used_by=?, used_at=? WHERE code=?",
             (msg.from_user.id, datetime.now().isoformat(), r["code"]))
     await add_credits(msg.from_user.id, r["credits"])
@@ -1234,8 +1291,9 @@ async def u_redeem(msg: Message):
 @admin_router.callback_query(F.data=="a:logs")
 async def a_logs(cb: CallbackQuery):
     rows = await q("SELECT * FROM logs ORDER BY id DESC LIMIT 15")
-    t = "\n".join(f"{r['ts'][:16]} {r['admin']} {r['action']} {r['detail']}" for r in rows) or "Khali"
-    await cb.message.edit_text(f"📜 <b>LOGS</b>\n{t}", reply_markup=back_kb("adm")); await cb.answer()
+    t = "\n".join(f"{e('info')} {r['ts'][:16]} {r['admin']} {r['action']} {r['detail']}" for r in rows) or f"{e('info')} Khali"
+    await cb.message.edit_text(f"{e('page')} <b>LOGS</b>\n{t}", reply_markup=back_kb("adm"))
+    await cb.answer()
 
 @admin_router.callback_query(F.data=="a:export")
 async def a_export(cb: CallbackQuery):
@@ -1259,7 +1317,11 @@ async def main():
     for _ in range(WORKERS): asyncio.create_task(worker(bot))
     await bot.delete_webhook(drop_pending_updates=True)
     log.info("ULTRA up | panels=%d workers=%d dns=%s", len(PANEL_BY_NAME), WORKERS, _HAS_AIODNS)
-    await dp.start_polling(bot)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await ENG.close()
+        await bot.session.close()
 
 if __name__ == "__main__":
     try: asyncio.run(main())
