@@ -12,3 +12,4 @@ aiohttp>=3.9.5,<3.11
 
 # Optional — only if you move BOT_TOKEN/OWNER_ID out of the source
 # python-dotenv>=1.0
+aiosqlite
